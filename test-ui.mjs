@@ -61,3 +61,4 @@ assert.ok(!el('#view').innerHTML.includes('data-edit='));
 assert.match(el('#view').innerHTML,/id="guardian-feedback"/);
 assert.match(readFileSync('web/style.css','utf8'),/size:A4 portrait/);
 console.log('UI checks passed: day/week/month, navigation, unsaved confirmation, guardian form.');
+assert.match(el('#view').innerHTML,/<div class="paper-mark"><img src="\/logo\.png"/);

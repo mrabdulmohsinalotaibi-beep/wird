@@ -24,9 +24,10 @@ async function parse(req,max=256000){
 export default {async fetch(req,env){
  const u=new URL(req.url),path=u.pathname,method=req.method;
  if(!path.startsWith('/api/')){
-  const fallback=path==='/guardian'?'/':path;const mime={'/':'text/html','/app.mjs':'text/javascript','/core.mjs':'text/javascript','/style.css':'text/css'};
+  const fallback=path==='/guardian'?'/':path;const mime={'/':'text/html','/app.mjs':'text/javascript','/core.mjs':'text/javascript','/style.css':'text/css','/logo.png':'image/png'};
   if(!Object.hasOwn(assets,fallback)||!['GET','HEAD'].includes(method))return new Response('Not found',{status:404,headers:baseHeaders});
-  return new Response(method==='HEAD'?null:assets[fallback],{headers:{...baseHeaders,'content-type':mime[fallback]+'; charset=utf-8'}});
+  const img=fallback==='/logo.png',body=method==='HEAD'?null:img?Uint8Array.from(atob(assets[fallback]),c=>c.charCodeAt(0)):assets[fallback];
+  return new Response(body,{headers:{...baseHeaders,'content-type':mime[fallback]+(img?'':'; charset=utf-8')}});
  }
  const userId=req.headers.get('oai-authenticated-user-id');const em=email(req.headers.get('oai-authenticated-user-email')); 
  if(!userId||!validEmail(em))return json({error:'سجّل الدخول إلى الموقع أولًا.'},401);
