@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const els=new Map();
+const el=key=>{if(!els.has(key))els.set(key,{innerHTML:'',textContent:''});return els.get(key)};
+const handlers={};
+globalThis.document={querySelector(selector){return /^(#nav|#view|#status|\.notice)$/.test(selector)?el(selector):null},addEventListener(event,fn){handlers[event]=fn}};
+globalThis.window={addEventListener(){},setInterval(){},confirm(){return true}};
+globalThis.location=new URL('https://wird.example.test/');
+globalThis.localStorage={getItem(){return null},setItem(){}};
+const requests=[];
+globalThis.fetch=async url=>{requests.push(url);return Response.json(url==='/api/me'?{role:'teacher'}:{shares:[]});};
+await import('./web/app.mjs?teacher');await new Promise(r=>setTimeout(r,10));
+assert.match(el('#view').innerHTML,/سجل التسميع/);
+const count=()=>el('#view').innerHTML.match(/data-cell=/g)?.length;
+assert.ok(count()>=56 && count()<=62);
+function click(data){handlers.click({target:{closest(){return {dataset:data}}}})}
+click({mode:'week'});assert.equal(count(),14);
+click({mode:'day'});assert.equal(count(),2);
+click({open:'t1'});assert.match(el('#view').innerHTML,/ورقة التسميع الشهرية/);
+assert.ok((el('#view').innerHTML.match(/data-edit=/g)||[]).length>=28);
+click({edit:'2026-12-08'});assert.match(el('#view').innerHTML,/value="1448-06-28"/);
+globalThis.fetch=async url=>Response.json(url==='/api/me'?{role:'guardian'}:url==='/api/guardian'?{sheets:[{id:'s1',name:'اختبار ولي الأمر',group:'صف تجريبي',log:[{d:new Date().toISOString().slice(0,10),memo:'تسميع تجريبي',attendance:'حاضر'}],plans:[],revision:1}]}:{responses:[]});
+await import('./web/app.mjs?guardian');await new Promise(r=>setTimeout(r,10));
+assert.match(el('#view').innerHTML,/اختبار ولي الأمر/);
+assert.ok(!el('#view').innerHTML.includes('data-edit='));
+assert.match(el('#view').innerHTML,/id="guardian-feedback"/);
+assert.match(readFileSync('web/style.css','utf8'),/size:A4 portrait/);
+console.log('11 UI checks: day, week, month, student editing and guardian form.');
