@@ -9,6 +9,28 @@ let state=structuredClone(initial);try{const p=JSON.parse(localStorage.getItem(k
 let tab='register',guardian=false,preview=null,planDraft=null,status='',role='loading', shares={}, holds={}, busy=false, selectedRemote=null;
 let period=hijriKey(today), anchor=today, mode='month', recordBack='register', feedbackStore=new Map(),feedbackLoading=new Set(), feedbackDraft=null;
 let remoteSheets=[], refreshBusy=false, pending=new Map(), publishQueue=Promise.resolve();
+let sheetBack='register',dirty=false;
+const tracked=new Set(['record','plan','share-form','student-form','teacher-form','guardian-feedback']);
+const returnLabel=()=>tab==='record'?(recordBack==='sheet'?'ورقة الطالب':'سجل الطلاب'):tab==='plans'?'ورقة الطالب':tab==='roster'?'سجل الطلاب':tab==='sheet'&&guardian&&role==='teacher'?'عرض المعلم':tab==='sheet'&&role==='teacher'?(sheetBack==='roster'?'الطلاب والمعلم':'سجل الطلاب'):'';
+function resetDraft(){dirty=false;feedbackDraft=null;planDraft=null;preview=null;}
+function discardAllowed(){
+ if(dirty&&!window.confirm('عندك تغييرات غير محفوظة. هل تريد الرجوع بدون حفظها؟'))return false;
+ resetDraft();return true;
+}
+function goBack(){
+ if(!returnLabel()||!discardAllowed())return;
+ if(tab==='record')tab=recordBack;
+ else if(tab==='plans')tab='sheet';
+ else if(tab==='roster')tab='register';
+ else if(tab==='sheet'&&role==='teacher'&&guardian){guardian=false;tab='sheet';}
+ else if(tab==='sheet'&&role==='teacher')tab=sheetBack;
+ status='';render();document.querySelector('#view h1')?.focus?.();void loadFeedback(true);
+}
+function backBar(){
+ const label=returnLabel();return label?'<div class="screen back-bar"><button type="button" class="back-link" data-action="back"><span aria-hidden="true">›</span> رجوع إلى '+label+'</button></div>':'';
+}
+window.addEventListener('beforeunload',e=>{if(!dirty)return;e.preventDefault();e.returnValue='';});
+
 try{holds=JSON.parse(localStorage.getItem('wird-shares-revisions-v1')||'{}');}catch{}
 const remember=()=>{try{localStorage.setItem('wird-shares-revisions-v1',JSON.stringify(holds));}catch{}};
 async function api(path,method='GET',body){
@@ -33,7 +55,7 @@ async function syncShared(s,{explicit=false,to}={}){
    if(pending.get(snapshot.id)===reading)pending.delete(snapshot.id);
    status=explicit?'حُفظت الورقة لهذا البريد. أضف البريد نفسه إلى مشاركة الموقع ليتمكن من الدخول.':'وصل تحديث الورقة إلى النسخة التي يراها ولي الأمر.';
   }catch(e){status='حُفظت النسخة المحلية فقط: '+(e.message||'تعذرت المزامنة.');if(explicit)pending.delete(snapshot.id);}
-  render();
+  if(!dirty)render();else $('#status').textContent=status;
  });
  return publishQueue;
 }
@@ -123,7 +145,7 @@ function record(s){
  field('الحفظ الذي تم تسميعه','memo',l.memo??r.filter(x=>x.type==='حفظ').map(x=>span(x.spans)).join('، '))+
  field('المراجعة التي تمت','review',l.review??r.filter(x=>x.type==='مراجعة').map(x=>span(x.spans)).join('، '))+
  '<div class="full">'+field('المطلوب للحصة القادمة','next',l.next)+'</div><label class="full">ملاحظة تظهر لولي الأمر<textarea name="note" maxlength="350">'+esc(l.note)+'</textarea></label></div>'+
- '<div class="actions"><button class="primary" name="after" value="next">حفظ والانتقال للطالب التالي</button><button name="after" value="stay">حفظ</button></div></form>';
+ '<div class="actions"><button class="primary" name="after" value="next">حفظ والانتقال للطالب التالي</button><button name="after" value="stay">حفظ</button><button class="cancel-button" type="button" data-action="back">إلغاء</button></div></form>';
 }
 const checks=(name,arr)=>WEEK.map((w,i)=>'<label><input type="checkbox" name="'+name+'" value="'+i+'" '+(arr.map(Number).includes(i)?'checked':'')+'>'+w+'</label>').join('');
 const rawRange=(r,i)=>'<div class="grid range"><label class="full">السورة<select name="s">'+NAMES.map((n,j)=>'<option value="'+j+'" '+(r.s===j?'selected':'')+'>'+n+'</option>').join('')+'</select></label>'+field('من آية','from',r.from,'number')+field('إلى آية','to',r.to,'number')+(i?'<button type="button" data-remove="'+i+'">إزالة هذا المقطع</button>':'<button type="button" data-action="whole">السورة كاملة</button>')+'</div>';
@@ -155,12 +177,12 @@ function render(){
   guardian=true;const s=student();
   $('.notice').textContent='هذه مساحة ولي الأمر. لا تظهر إلا أوراق الطلاب المرتبطة بالبريد المدعو.';
   nav.innerHTML=s?'<button data-tab="sheet">ورقة الطالب</button><button data-tab="plans">خطة التسميع</button><button data-action="refresh-guardian">تحديث</button>':'<button data-action="refresh-guardian">تحديث</button>';
-  view.innerHTML=s?(remoteSheets.length>1?'<label>الطالب<select id="remote-student">'+remoteSheets.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===selectedRemote?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label>':'')+(tab==='plans'?plans(s):sheet(s)):'<p class="empty">لم تُربط أي ورقة ببريدك. اطلب من المعلم التحقق من بريد الدعوة.</p>';
+  view.innerHTML=s?backBar()+(remoteSheets.length>1?'<label>الطالب<select id="remote-student">'+remoteSheets.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===selectedRemote?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label>':'')+(tab==='plans'?plans(s):sheet(s)):'<p class="empty">لم تُربط أي ورقة ببريدك. اطلب من المعلم التحقق من بريد الدعوة.</p>';
   $('#status').textContent=status;return;
  }
  const s=student(),tabs=guardian?[['sheet','ورقة الطالب']]:[['register','سجل الطلاب'],['sheet','ورقة الطالب']];
  $('#nav').innerHTML=tabs.map(([id,n])=>'<button data-tab="'+id+'" '+(tab===id?'aria-current="page"':'')+'>'+n+'</button>').join('');
- $('#view').innerHTML=(!guardian&&tab==='sheet'?'<div class="row">'+pick()+'<button data-action="guardian">معاينة ولي الأمر</button></div>':guardian?'<div class="screen"><p class="muted">محاكاة لعرض ولي الأمر لهذا الطالب فقط.</p><button data-action="teacher">إنهاء المعاينة</button></div>':'')+
+ $('#view').innerHTML=backBar()+(!guardian&&tab==='sheet'?'<div class="row">'+pick()+'<button data-action="guardian">معاينة ولي الأمر</button></div>':guardian?'<div class="screen"><p class="muted">محاكاة لعرض ولي الأمر لهذا الطالب فقط.</p></div>':'')+
  (tab==='register'&&!guardian?register():tab==='record'&&!guardian?record(s):tab==='plans'?plans(s):tab==='roster'&&!guardian?roster():sheet(s)+(!guardian?shareForm(s):''));
  if(previous&&$('#share-box'))$('#share-box').open=true;
  $('#status').textContent=status;
@@ -171,9 +193,10 @@ document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b||(!b.dataset.tab&&!b.dataset.action&&!b.dataset.edit&&!b.dataset.open&&!b.dataset.move&&!b.dataset.remove&&!b.dataset.cell&&!b.dataset.mode&&!b.dataset.month))return;
  const {action,edit,open,move,remove}=b.dataset;
  status='';
- if(b.dataset.tab){if(tab!==b.dataset.tab)feedbackDraft=null;tab=b.dataset.tab;render();void loadFeedback(true);return}
+ if(action==='back'){goBack();return;}
+ if(b.dataset.tab){if(tab===b.dataset.tab)return;if(!discardAllowed())return;if(b.dataset.tab==='sheet'&&role==='teacher'&&!guardian&&tab==='register')sheetBack='register';tab=b.dataset.tab;render();void loadFeedback(true);return}
  if(action==='print'){window.print();return}
- if(action==='guardian'){guardian=true;tab='sheet';render();return}
+ if(action==='guardian'){if(!discardAllowed())return;guardian=true;tab='sheet';render();return}
  if(action==='refresh-guardian'&&role==='guardian'){void loadGuardian();return;}
  if(action==='teacher'&&role==='teacher'){guardian=false;tab='sheet';render();return}
  if(guardian||role!=='teacher')return;
@@ -182,43 +205,43 @@ document.addEventListener('click',e=>{
   const sid=student().id,a=shares[sid];if(!a||busy||!window.confirm('إلغاء وصول ولي الأمر لهذه الورقة؟ سيبقى سجل المعلم على جهازه.'))return;
   busy=true;render();publishQueue.catch(()=>{}).then(async()=>{try{await api('/api/shares/'+sid,'DELETE',{revision:shares[sid]?.revision});delete shares[sid];delete holds[sid];pending.delete(sid);remember();status='أُلغي وصول ولي الأمر؛ لم تتغير بيانات المعلم المحلية.';}catch(e){status=e.message;}finally{busy=false;render();}});return;
  }
- if(b.dataset.month){const k=shiftHijriMonth(period,Number(b.dataset.month));if(!hijriDates(k).length){error(new Error('الشهر خارج النطاق المدعوم.'));return;}period=k;feedbackDraft=null;render();void loadFeedback(true);return;}
+ if(b.dataset.month){if(dirty&&!discardAllowed())return;const k=shiftHijriMonth(period,Number(b.dataset.month));if(!hijriDates(k).length){error(new Error('الشهر خارج النطاق المدعوم.'));return;}period=k;feedbackDraft=null;render();void loadFeedback(true);return;}
  if(b.dataset.mode){mode=b.dataset.mode;if(hijriKey(anchor)!==period)anchor=hijriDates(period)[0];}else if(b.dataset.cell){const [id,d]=b.dataset.cell.split(':');state.selected=id;recordDay=d;recordBack='register';tab='record';}else if(edit){recordDay=edit;recordBack='sheet';tab='record';}
- else if(open){state.selected=open;tab='sheet';preview=null;planDraft=null;commit('');void loadFeedback(true);}
+ else if(open){if(!discardAllowed())return;sheetBack=tab==='roster'?'roster':'register';state.selected=open;tab='sheet';preview=null;planDraft=null;commit('');void loadFeedback(true);}
  else if(action==='range'||action==='whole'||remove){planDraft=readPlan($('#plan'));preview=null;if(action==='range')planDraft.more.push({s:78,from:1,to:46});else if(action==='whole'){const at=[...$('#plan').querySelectorAll('.range')].indexOf(b.closest('.range'));const r=at===0?planDraft.range:planDraft.more[at-1];r.from=1;r.to=COUNTS[r.s]}else planDraft.more.splice(+remove-1,1);}
  else if(action==='cancel-plan')preview=null;
- else if(action==='accept-plan'&&preview){student().plans.push({id:crypto.randomUUID(),...preview});preview=null;planDraft=null;commit('اعتُمدت الخطة وأصبحت ظاهرة في ورقة الطالب.');void syncShared(student());}
+ else if(action==='accept-plan'&&preview){student().plans.push({id:crypto.randomUUID(),...preview});preview=null;planDraft=null;dirty=false;commit('اعتُمدت الخطة وأصبحت ظاهرة في ورقة الطالب.');void syncShared(student());}
  else if(move){const [id,i]=move.split(':'), p=student().plans.find(x=>x.id===id), r=p?.rows[+i], val=parseHijriDate(document.getElementById('move-'+id+'-'+i)?.value);if(!r||!val||val<today||val===r.date){error(new Error('اختر موعدًا جديدًا يبدأ من اليوم أو بعده.'));return;}r.moved=r.moved||r.date;r.date=val;p.rows.sort((a,b)=>a.date.localeCompare(b.date));commit('تم ترحيل الموعد، ولم يُغيّر السجل السابق.');void syncShared(student());}
  render();
 });
-document.addEventListener('change',e=>{const t=e.target;if(t.id==='h-month'||t.id==='h-year'){const k=readHijriMonth($('#h-year').value+'-'+$('#h-month').value);if(!k){error(new Error('اختر شهرًا هجريًا صالحًا.'));return;}period=k;feedbackDraft=null;render();void loadFeedback(true);return;}if(t.id==='anchor'&&t.value){const iso=parseHijriDate(t.value);if(!iso){error(new Error('أدخل تاريخًا هجريًا صحيحًا بصيغة سنة-شهر-يوم.'));return;}anchor=iso;period=hijriKey(anchor);render();return;}if(role==='guardian'&&t.id==='remote-student'){selectedRemote=t.value;feedbackDraft=null;tab='sheet';render();void loadFeedback(true);return;}if(guardian||role!=='teacher')return;if(t.id==='student'){state.selected=t.value;preview=null;planDraft=null;commit('');render();void loadFeedback(true);}else if(t.form?.id==='record'&&t.name==='d'&&t.value){const iso=parseHijriDate(t.value);if(!iso){error(new Error('تاريخ الرصد الهجري غير صحيح.'));return;}recordDay=iso;render();}else if(t.form?.id==='plan'&&(t.name==='kind'||t.name==='s')){planDraft=readPlan(t.form);if(t.name==='s'){const at=[...t.form.querySelectorAll('select[name="s"]')].indexOf(t),r=at===0?planDraft.range:planDraft.more[at-1];r.from=1;r.to=COUNTS[r.s]}preview=null;render();}});
-document.addEventListener('input',e=>{if(e.target.form?.id==='guardian-feedback'){const d=new FormData(e.target.form);feedbackDraft={signer:d.get('signer'),note:d.get('note'),ack:d.has('ack')};}if(e.target.form?.id==='plan'&&preview){preview=null;document.querySelector('[data-action="accept-plan"]')?.closest('article')?.remove();}});
+document.addEventListener('change',e=>{const t=e.target;if(t.id==='h-month'||t.id==='h-year'){if(dirty&&!discardAllowed()){t.value=t.id==='h-month'?String(Number(period.slice(6))):period.slice(1,5);return;}const k=readHijriMonth($('#h-year').value+'-'+$('#h-month').value);if(!k){error(new Error('اختر شهرًا هجريًا صالحًا.'));return;}period=k;feedbackDraft=null;render();void loadFeedback(true);return;}if(t.id==='anchor'&&t.value){const iso=parseHijriDate(t.value);if(!iso){error(new Error('أدخل تاريخًا هجريًا صحيحًا بصيغة سنة-شهر-يوم.'));return;}anchor=iso;period=hijriKey(anchor);render();return;}if(role==='guardian'&&t.id==='remote-student'){if(!discardAllowed()){t.value=selectedRemote;return;}selectedRemote=t.value;feedbackDraft=null;tab='sheet';render();void loadFeedback(true);return;}if(guardian||role!=='teacher')return;if(t.id==='student'){if(!discardAllowed()){t.value=student().id;return;}state.selected=t.value;preview=null;planDraft=null;commit('');render();void loadFeedback(true);}else if(t.form?.id==='record'&&t.name==='d'&&t.value){if(dirty&&!discardAllowed()){t.value=showHijriDate(recordDay);return;}const iso=parseHijriDate(t.value);if(!iso){error(new Error('تاريخ الرصد الهجري غير صحيح.'));return;}recordDay=iso;render();}else if(t.form?.id==='plan'&&(t.name==='kind'||t.name==='s')){planDraft=readPlan(t.form);if(t.name==='s'){const at=[...t.form.querySelectorAll('select[name="s"]')].indexOf(t),r=at===0?planDraft.range:planDraft.more[at-1];r.from=1;r.to=COUNTS[r.s]}preview=null;render();}});
+document.addEventListener('input',e=>{if(tracked.has(e.target.form?.id)&&!(e.target.form?.id==='record'&&e.target.name==='d'))dirty=true;if(e.target.form?.id==='guardian-feedback'){const d=new FormData(e.target.form);feedbackDraft={signer:d.get('signer'),note:d.get('note'),ack:d.has('ack')};}if(e.target.form?.id==='plan'&&preview){preview=null;document.querySelector('[data-action="accept-plan"]')?.closest('article')?.remove();}});
 document.addEventListener('submit',e=>{
  e.preventDefault();
  if(role==='guardian'&&e.target.id==='guardian-feedback'&&!busy){
   const s=student(),d=new FormData(e.target),signer=String(d.get('signer')||'').trim(),note=String(d.get('note')||'').trim(),ack=d.has('ack');
   if(!(signer||note)||signer&&!ack){error(new Error('اكتب ملاحظة أو وقّع بالاسم وفعّل إقرار الاطلاع.'));return;}
-  busy=true;const k=wfKey(s);void api('/api/feedback/'+s.id+'/'+period,'POST',{signer,note,ack,revision:s.revision,requestId:crypto.randomUUID()}).then(async()=>{feedbackDraft=null;await loadFeedback(true);status='تم حفظ ردك على ورقة الطالب.';}).catch(e=>{status=e.message;}).finally(()=>{busy=false;render();});return;
+  busy=true;const k=wfKey(s);void api('/api/feedback/'+s.id+'/'+period,'POST',{signer,note,ack,revision:s.revision,requestId:crypto.randomUUID()}).then(async()=>{feedbackDraft=null;dirty=false;await loadFeedback(true);status='تم حفظ ردك على ورقة الطالب.';}).catch(e=>{status=e.message;}).finally(()=>{busy=false;render();});return;
  }
  if(guardian||role!=='teacher')return;
  const f=e.target,d=new FormData(f),s=student();
  try{
  if(f.id==='share-form'){
   if(busy||!d.has('consent'))return;
-  busy=true;render();void syncShared(s,{explicit:true,to:String(d.get('email')).trim()}).finally(()=>{busy=false;render();});return;
+  dirty=false;busy=true;render();void syncShared(s,{explicit:true,to:String(d.get('email')).trim()}).finally(()=>{busy=false;render();});return;
  }else if(f.id==='record'){
   const o=Object.fromEntries(d);o.d=parseHijriDate(o.d);if(!o.d)throw Error('أدخل تاريخ الرصد بالهجري.');for(const k of ['memo','review','next','note'])o[k]=o[k].trim();
   if(o.attendance.startsWith('غائب')){o.rating='لم يُقيَّم';o.outcome='لم يُسمّع';o.memo='';o.review='';}
   else if(!o.memo&&!o.review&&o.outcome==='اكتمل')throw Error('أدخل الحفظ أو المراجعة التي تم تسميعها، أو غيّر حالة الإنجاز.');
-  s.log=s.log.filter(l=>l.d!==o.d);s.log.push(o);recordDay=o.d;
+  s.log=s.log.filter(l=>l.d!==o.d);s.log.push(o);dirty=false;recordDay=o.d;
   if(e.submitter?.value==='next'){const i=state.students.indexOf(s);if(i+1<state.students.length)state.selected=state.students[i+1].id;else tab=recordBack;}else tab=recordBack;
   commit('حُفظ رصد '+s.name+'.');void syncShared(s);
  }else if(f.id==='plan'){
   planDraft=readPlan(f);const rows=plan(planDraft);preview={...planDraft,title:planDraft.title||'خطة '+NAMES[planDraft.range.s],rows};status='راجع التوزيع ثم اعتمد الخطة.';
  }else if(f.id==='teacher-form'){
   state.teacherName=String(d.get('teacherName')||'').trim().slice(0,110);if(!state.teacherName)throw Error('اكتب اسم المعلم.');
-  commit('تم حفظ اسم المعلم.');for(const s of state.students)if(holds[s.id])void syncShared(s);
- }else if(f.id==='student-form'){const name=String(d.get('name')).trim(),group=String(d.get('group')).trim();if(!name||!group)throw Error('اكتب الاسم الافتراضي والصف.');if(state.students.some(s=>s.name===name&&s.group===group))throw Error('هذا الطالب موجود بالفعل.');state.students.push({id:crypto.randomUUID(),name,group,log:[],plans:[]});commit('أضيف الطالب.');}
+  dirty=false;commit('تم حفظ اسم المعلم.');for(const s of state.students)if(holds[s.id])void syncShared(s);
+ }else if(f.id==='student-form'){const name=String(d.get('name')).trim(),group=String(d.get('group')).trim();if(!name||!group)throw Error('اكتب الاسم الافتراضي والصف.');if(state.students.some(s=>s.name===name&&s.group===group))throw Error('هذا الطالب موجود بالفعل.');state.students.push({id:crypto.randomUUID(),name,group,log:[],plans:[]});dirty=false;commit('أضيف الطالب.');}
  render();
  }catch(e){error(e);}
 });
