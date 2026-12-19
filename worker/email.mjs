@@ -31,7 +31,7 @@ async function legacyIdentity(env,siteIdentity){
 }
 async function emailRoutes(req,env,u){
  const p=u.pathname;
- if(req.method==='GET'&&p==='/api/email/config')return json({enabled:emailOn(env)});
+ if(req.method==='GET'&&p==='/api/email/config')return json({enabled:emailOn(env),...(env.WIRD_NO_LEGACY==='1'?{legacy:false}:{})});
  if(req.method!=='POST'||!sameOrigin(req,u,env))return json({error:'هذا الإجراء متاح من داخل الموقع فقط.'},403);
  if(p==='/api/email/logout'){
   if(emailToken(req))await env.DB.prepare('DELETE FROM wird_email_sessions WHERE digest=?').bind(await hash(emailToken(req))).run();
@@ -63,7 +63,7 @@ async function emailRoutes(req,env,u){
   const digest=await hash(token),row=await env.DB.prepare('SELECT email,return_path FROM wird_email_challenges WHERE token_digest=? AND used=0 AND expires_at>?').bind(digest,at).first();
   if(!row)return json({error:'انتهى رابط الدخول أو استُخدم سابقًا. اطلب رابطًا جديدًا.'},403);
   let map=await env.DB.prepare('SELECT user_id FROM wird_email_identities WHERE email=?').bind(row.email).first();
-  if(!map&&row.email===email(env.WIRD_OWNER_EMAIL))return json({error:'لحماية سجل المالك، ادخل مرة واحدة من بوابة الحسابات الحالية ثم اطلب رابطًا جديدًا.'},409);
+  if(!map&&row.email===email(env.WIRD_OWNER_EMAIL))return json({error:env.WIRD_NO_LEGACY==='1'?'لم يكتمل نقل حساب المالك. تواصل مع الدعم.':'لحماية سجل المالك، ادخل مرة واحدة من بوابة الحسابات الحالية ثم اطلب رابطًا جديدًا.'},409);
   const consume=await env.DB.prepare('UPDATE wird_email_challenges SET used=1 WHERE token_digest=? AND used=0 AND expires_at>?').bind(digest,at).run();
   if(!consume.meta.changes)return json({error:'انتهى رابط الدخول أو استُخدم سابقًا.'},403);
   if(!map){

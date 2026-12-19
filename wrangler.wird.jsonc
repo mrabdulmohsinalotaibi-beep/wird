@@ -1,0 +1,13 @@
+{
+  "name": "athat-wird",
+  "main": "dist/server/cloudflare.mjs",
+  "compatibility_date": "2026-12-19",
+  "workers_dev": false,
+  "preview_urls": false,
+  "build": {"command":"node build-cloudflare.mjs"},
+  "routes": [{"pattern":"wird.athat.app","custom_domain":true}],
+  "durable_objects": {"bindings":[{"name":"WIRD_STORE","class_name":"WirdStore"}]},
+  "migrations": [{"tag":"v1","new_sqlite_classes":["WirdStore"]}],
+  "vars":{"WIRD_SITE_ORIGIN":"https://wird.athat.app","WIRD_LOGIN_METHOD":"email","WIRD_EMAIL_FROM":"login@wird-mail.athat.app"},
+  "observability":{"enabled":true,"logs":{"enabled":true,"head_sampling_rate":0.1,"invocation_logs":false},"traces":{"enabled":true,"head_sampling_rate":0.01}}
+}

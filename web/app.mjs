@@ -8,7 +8,7 @@ const initial={selected:'t1',students:[{id:'t1',name:'الطالب التجري�
 let state=structuredClone(initial);
 let tab='register',guardian=false,preview=null,planDraft=null,status='',role='loading', shares={}, holds={}, busy=false, selectedRemote=null;
 let period=hijriKey(today), anchor=today, mode='month', recordBack='register', feedbackStore=new Map(),feedbackLoading=new Set(), feedbackDraft=null;
-let identity=null,emailEnabled=false,emailSent=false,phoneEnabled=false,phonePending=null,phoneNumber='',enrollment={circles:[],requests:[]},joinCircle=null,requestDetail=null;
+let identity=null,emailEnabled=false,legacyEnabled=true,emailSent=false,phoneEnabled=false,phonePending=null,phoneNumber='',enrollment={circles:[],requests:[]},joinCircle=null,requestDetail=null;
 const joinId=/^\/join\/([a-f0-9-]{36})$/.exec(location.pathname)?.[1];
 const requestId=/^\/request\/([a-f0-9-]{36})$/.exec(location.pathname)?.[1];
 const emailPath=()=>/^\/(read|join|request)\/[a-zA-Z0-9-]{1,50}$/.test(location.pathname)?location.pathname+location.search:'/';
@@ -116,7 +116,7 @@ async function loadGuardian(){
 async function boot(){
  render();
  try{
-  try{emailEnabled=(await api('/api/email/config')).enabled===true;}catch{}
+  try{const c=await api('/api/email/config');emailEnabled=c.enabled===true;legacyEnabled=c.legacy!==false;}catch{}
   if(location.pathname==='/verify-email'){role='verify-email';render();return;}
   if(readId){
    role='reader';guardian=true;tab='sheet';
@@ -311,7 +311,7 @@ function render(){
   if(role==='new')view.innerHTML=registerPage();
   else if(location.pathname==='/legacy')view.innerHTML='<div class="hero"><h1>دخول الحسابات الحالية</h1><p>هذه البوابة مخصّصة لمن سبق له إنشاء حساب. الحسابات الجديدة تُسجّل من صفحة البريد فقط.</p><div class="actions"><a class="wa-button" target="_top" href="/legacy/start">متابعة الدخول للحساب الحالي</a><a href="/">العودة</a></div></div>';
   else view.innerHTML='<div class="hero"><h1>'+(joinId?'الانضمام إلى حلقة تحفيظ':'الدخول والتسجيل بالبريد')+'</h1><p>اطلب رابطًا خاصًا على بريدك للدخول وإنشاء حسابك.</p></div>'+
-   (emailEnabled?(!emailSent?'<form class="card" id="email-start"><label>البريد الإلكتروني<input name="email" type="email" autocomplete="email" required maxlength="254" dir="ltr"></label><div class="actions"><button class="primary" '+(busy?'disabled':'')+'>إرسال رابط الدخول</button></div></form>':'<div class="card"><p>تحقق من بريدك واضغط رابط الدخول. ينتهي بعد ١٥ دقيقة.</p><button data-action="email-retry">تغيير البريد</button></div>'):'<div class="card"><p>ربط إرسال روابط الدخول بالبريد لم يكتمل بعد، لذلك التسجيل الجديد متوقف مؤقتًا.</p></div>')+'<p><a href="/legacy">دخول الحسابات الحالية</a></p>';
+   (emailEnabled?(!emailSent?'<form class="card" id="email-start"><label>البريد الإلكتروني<input name="email" type="email" autocomplete="email" required maxlength="254" dir="ltr"></label><div class="actions"><button class="primary" '+(busy?'disabled':'')+'>إرسال رابط الدخول</button></div></form>':'<div class="card"><p>تحقق من بريدك واضغط رابط الدخول. ينتهي بعد ١٥ دقيقة.</p><button data-action="email-retry">تغيير البريد</button></div>'):'<div class="card"><p>ربط إرسال روابط الدخول بالبريد لم يكتمل بعد، لذلك التسجيل الجديد متوقف مؤقتًا.</p></div>')+ (legacyEnabled?'<p><a href="/legacy">دخول الحسابات الحالية</a></p>':'');
   $('#status').textContent=status;return;
  }
  if(role==='loading'||role==='blocked'){nav.innerHTML='';view.innerHTML='<p class="empty">'+(role==='loading'?'جارٍ التحقق من الوصول…':'يلزم الدخول بالحساب الذي دُعي إلى الموقع.')+'</p>';$('#status').textContent=status;return}

@@ -25,6 +25,7 @@ async function parse(req,max=256000){
 export default {async fetch(req,env){
  const u=new URL(req.url),path=u.pathname,method=req.method;
  if(!path.startsWith('/api/')){
+  if(env.WIRD_NO_LEGACY==='1'&&['/legacy','/legacy/start','/signin-with-chatgpt','/signout-with-chatgpt'].includes(path))return Response.redirect(new URL('/',u),302);
   if(path==='/legacy/start'&&method==='GET')return new Response(null,{status:302,headers:{...baseHeaders,location:'/signin-with-chatgpt?return_to=%2Flegacy','set-cookie':emailCookie(LEGACY_OFF_COOKIE,'',0)}});
   const fallback=['/guardian','/legacy','/verify-email'].includes(path)||/^\/(read|join|request)\/[a-zA-Z0-9-]{1,50}$/.test(path)?'/':path;const mime={'/':'text/html','/app.mjs':'text/javascript','/core.mjs':'text/javascript','/style.css':'text/css','/logo.png':'image/png'};
   if(!Object.hasOwn(assets,fallback)||!['GET','HEAD'].includes(method))return new Response('Not found',{status:404,headers:baseHeaders});
@@ -32,7 +33,7 @@ export default {async fetch(req,env){
   return new Response(body,{headers:{...baseHeaders,'content-type':mime[fallback]+(img?'':'; charset=utf-8')}});
  }
  const siteId=req.headers.get('oai-authenticated-user-id');const siteEmail=email(req.headers.get('oai-authenticated-user-email'));
- const siteIdentity=siteId&&validEmail(siteEmail)?{userId:siteId,email:siteEmail,method:'chatgpt'}:null;
+ const siteIdentity=env.WIRD_NO_LEGACY!=='1'&&siteId&&validEmail(siteEmail)?{userId:siteId,email:siteEmail,method:'chatgpt'}:null;
  try{
   if(path.startsWith('/api/phone/'))return await phoneRoutes(req,env,u,siteIdentity);
   if(path.startsWith('/api/email/'))return await emailRoutes(req,env,u);
