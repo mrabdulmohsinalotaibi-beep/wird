@@ -3,6 +3,7 @@ const json=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{...ba
 const str=(x,n)=>typeof x==='string'?x.trim().slice(0,n):'';
 const email=x=>str(x,254).toLowerCase();
 const validEmail=x=>/^\S+@[^\s@]+\.[^\s@]+$/.test(x)&&x.split('@').length===2;
+const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(x);
 const validId=x=>typeof x==='string'&&/^[a-zA-Z0-9-]{1,50}$/.test(x);
 const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)?x:'';
 const month=x=>typeof x==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(x);
@@ -24,7 +25,7 @@ async function parse(req,max=256000){
 export default {async fetch(req,env){
  const u=new URL(req.url),path=u.pathname,method=req.method;
  if(!path.startsWith('/api/')){
-  const fallback=path==='/guardian'||/^\/read\/[a-zA-Z0-9-]{1,50}$/.test(path)?'/':path;const mime={'/':'text/html','/app.mjs':'text/javascript','/core.mjs':'text/javascript','/style.css':'text/css','/logo.png':'image/png'};
+  const fallback=path==='/guardian'||/^\/(read|join|request)\/[a-zA-Z0-9-]{1,50}$/.test(path)?'/':path;const mime={'/':'text/html','/app.mjs':'text/javascript','/core.mjs':'text/javascript','/style.css':'text/css','/logo.png':'image/png'};
   if(!Object.hasOwn(assets,fallback)||!['GET','HEAD'].includes(method))return new Response('Not found',{status:404,headers:baseHeaders});
   const img=fallback==='/logo.png',body=method==='HEAD'?null:img?Uint8Array.from(atob(assets[fallback]),c=>c.charCodeAt(0)):assets[fallback];
   return new Response(body,{headers:{...baseHeaders,'content-type':mime[fallback]+(img?'':'; charset=utf-8')}});
@@ -33,8 +34,79 @@ export default {async fetch(req,env){
  if(!userId||!validEmail(em))return json({error:'سجّل الدخول إلى الموقع أولًا.'},401);
  const OWNER=email(env.WIRD_OWNER_EMAIL);if(!validEmail(OWNER))return json({error:'إعداد حساب المعلم غير مكتمل.'},503);
  const owner=em===OWNER;
- if(method==='GET'&&path==='/api/me')return json({role:owner?'teacher':'guardian'});
  try{
+  const account=owner?null:await env.DB.prepare('SELECT role,name FROM wird_accounts WHERE user_id=?').bind(userId).first();
+  const role=owner?'teacher':account?.role==='center'?'teacher':account?.role||'new';
+  const now=()=>new Date().toISOString();
+  const allowedTeacher=async (id)=>{
+   const a=await env.DB.prepare('SELECT q.guardian_email AS email,q.status,c.teacher_id AS teacher FROM wird_requests q JOIN wird_circles c ON c.id=q.circle_id WHERE q.id=?').bind(id).first();
+   if(a)return a.status==='accepted'&&a.teacher===userId?a:null;
+   return owner?{legacy:true}:null;
+  };
+  if(method==='GET'&&path==='/api/me'){
+   let resultRole=role;
+   if(role==='new'&&await env.DB.prepare('SELECT 1 FROM guardian_sheets WHERE guardian_email=? LIMIT 1').bind(em).first())resultRole='guardian';
+   return json({role:resultRole,registered:owner||!!account,owner,accountKey:role==='teacher'&&!owner?userId:null,name:account?.name||'',accountType:account?.role||'teacher'});
+  }
+  if(path==='/api/register'&&method==='POST'){
+   if(!sameOrigin(req,u,env))return json({error:'الطلب ليس من الموقع.'},403);
+   if(role!=='new')return json({error:'الحساب مسجل مسبقًا.'},409);
+   const b=await parse(req,4096),name=str(b?.name,100), r=choices(b?.role,['teacher','center','guardian']);
+   if(name.length<2||!r)return json({error:'أدخل الاسم وحدد نوع الحساب.'},400);
+   if(r!=='guardian'&&await env.DB.prepare('SELECT 1 FROM guardian_sheets WHERE guardian_email=? LIMIT 1').bind(em).first())return json({error:'هذا الحساب مرتبط حاليًا كولي أمر.'},409);
+   const out=await env.DB.prepare('INSERT OR IGNORE INTO wird_accounts(user_id,role,name) VALUES(?,?,?)').bind(userId,r,name).run();
+   return out.meta.changes?json({ok:true,role:r}):json({error:'الحساب مسجل مسبقًا.'},409);
+  }
+  if(path==='/api/circles'&&method==='POST'){
+   if(role!=='teacher'||!sameOrigin(req,u,env))return json({error:'للمعلّم فقط.'},403);
+   const b=await parse(req,4096),title=str(b?.title,105).replace(/\s+/g,' ');
+   if(title.length<2)return json({error:'اكتب اسم الحلقة.'},400);
+   const id=crypto.randomUUID();
+   const out=await env.DB.prepare('INSERT INTO wird_circles(id,teacher_id,title,created_at) SELECT ?,?,?,? WHERE (SELECT count(*) FROM wird_circles WHERE teacher_id=?)<20').bind(id,userId,title,now(),userId).run();
+   return out.meta.changes?json({id,title}):json({error:'بلغت حد الحلقات لهذا الحساب.'},409);
+  }
+  const joining=path.match(/^\/api\/join\/([a-f0-9-]{36})$/);
+  if(joining&&uuid(joining[1])&&method==='GET'){
+   const c=await env.DB.prepare('SELECT id,title FROM wird_circles WHERE id=?').bind(joining[1]).first();
+   return c?json(c):json({error:'رابط الحلقة غير متاح.'},404);
+  }
+  if(path==='/api/enrollment'&&method==='POST'){
+   if(role!=='guardian'||!sameOrigin(req,u,env))return json({error:'سجّل حساب ولي أمر لتقديم الطلب.'},403);
+   const b=await parse(req,4096),student=str(b?.student,110).replace(/\s+/g,' '),circle=b?.circle;
+   if(!uuid(circle)||student.length<2)return json({error:'أدخل اسم الطالب ورمز الحلقة الصحيح.'},400);
+   const id=crypto.randomUUID(),at=now();
+   const r=await env.DB.prepare("INSERT OR IGNORE INTO wird_requests(id,circle_id,guardian_id,guardian_email,student_name,status,made_at,updated_at) SELECT ?,id,?,?,?,'pending',?,? FROM wird_circles WHERE id=? AND (SELECT count(*) FROM wird_requests WHERE guardian_id=? AND status='pending')<25 AND (SELECT count(*) FROM wird_requests WHERE circle_id=? AND status='pending')<200").bind(id,userId,em,student,at,at,circle,userId,circle).run();
+   if(r.meta.changes)return json({id,status:'pending'},201);
+   const old=await env.DB.prepare('SELECT id,status FROM wird_requests WHERE circle_id=? AND guardian_id=? AND student_name=?').bind(circle,userId,student).first();
+   return old?json(old):json({error:'الحلقة غير متاحة أو بلغت حد الطلبات المعلّقة.'},409);
+  }
+  if(path==='/api/enrollment'&&method==='GET'){
+   if(role==='teacher'){
+    const [cs,qs]=await Promise.all([env.DB.prepare('SELECT id,title FROM wird_circles WHERE teacher_id=? ORDER BY created_at DESC').bind(userId).all(),env.DB.prepare('SELECT q.id,q.student_name AS student,q.status,q.circle_id AS circleId,c.title AS circle,q.made_at AS madeAt,g.sheet,g.revision FROM wird_requests q JOIN wird_circles c ON c.id=q.circle_id LEFT JOIN guardian_sheets g ON g.student_id=q.id WHERE c.teacher_id=? ORDER BY q.made_at DESC LIMIT 400').bind(userId).all()]);
+    return json({circles:cs.results,requests:qs.results.map(q=>({...q,sheet:q.sheet?JSON.parse(q.sheet):null}))});
+   }
+   const qs=await env.DB.prepare('SELECT q.id,q.student_name AS student,q.status,q.circle_id AS circleId,c.title AS circle,q.made_at AS madeAt FROM wird_requests q JOIN wird_circles c ON c.id=q.circle_id WHERE q.guardian_id=? ORDER BY q.made_at DESC LIMIT 200').bind(userId).all();
+   return json({circles:[],requests:qs.results});
+  }
+  const requestRoute=path.match(/^\/api\/enrollment\/([a-f0-9-]{36})$/);
+  if(requestRoute&&uuid(requestRoute[1])){
+   const id=requestRoute[1];
+   const q=await env.DB.prepare('SELECT q.id,q.student_name AS student,q.status,q.guardian_id,q.guardian_email,c.title AS circle,c.teacher_id FROM wird_requests q JOIN wird_circles c ON c.id=q.circle_id WHERE q.id=? AND (q.guardian_id=? OR c.teacher_id=?)').bind(id,userId,userId).first();
+   if(!q)return json({error:'الطلب غير متاح لهذا الحساب.'},404);
+   if(method==='GET')return json({id:q.id,student:q.student,status:q.status,circle:q.circle,canDecide:role==='teacher'&&q.teacher_id===userId&&q.status==='pending'});
+   if(method!=='POST'||role!=='teacher'||q.teacher_id!==userId||!sameOrigin(req,u,env))return json({error:'قرار الطلب للمعلّم صاحب الحلقة فقط.'},403);
+   const b=await parse(req,4096),decision=choices(b?.decision,['accepted','declined']),at=now();
+   if(!decision)return json({error:'اختر قبول أو رفض.'},400);
+   if(q.status!=='pending')return json({error:'سبق اتخاذ قرار لهذا الطلب.'},409);
+   const update=env.DB.prepare("UPDATE wird_requests SET status=?,updated_at=? WHERE id=? AND status='pending' AND circle_id IN (SELECT id FROM wird_circles WHERE teacher_id=?)").bind(decision,at,id,userId);
+   const stmts=[update];
+   if(decision==='accepted'){
+    const first=JSON.stringify({id,name:q.student,group:q.circle,teacherName:account?.name||'',log:[],plans:[]});
+    stmts.push(env.DB.prepare("INSERT OR IGNORE INTO guardian_sheets(student_id,guardian_email,sheet,revision,updated_at) SELECT id,guardian_email,?,1,? FROM wird_requests WHERE id=? AND status='accepted' AND updated_at=?").bind(first,at,id,at));
+   }
+   const [r]=await env.DB.batch(stmts);
+   return r.meta.changes?json({id,status:decision}):json({error:'سبق اتخاذ قرار لهذا الطلب.'},409);
+  }
   const readOnly=path.match(/^\/api\/read\/([a-zA-Z0-9-]{1,50})$/);
   if(readOnly){
    if(method!=='GET')return json({error:'هذا الرابط للقراءة فقط.'},405);
@@ -42,20 +114,21 @@ export default {async fetch(req,env){
    return x?json({sheet:{...JSON.parse(x.sheet),publishedAt:x.updated_at,revision:x.revision}}):json({error:'الرابط غير متاح لهذا الحساب أو أُلغيت مشاركته.'},404);
   }
   if(method==='GET'&&path==='/api/guardian'){
-   if(owner)return json({sheets:[]});
+   if(role==='teacher')return json({sheets:[]});
    const r=await env.DB.prepare('SELECT sheet,updated_at,revision FROM guardian_sheets WHERE guardian_email=? ORDER BY updated_at DESC LIMIT 30').bind(em).all();
    return json({sheets:r.results.map(x=>({...JSON.parse(x.sheet),publishedAt:x.updated_at,revision:x.revision}))});
   }
   const feedback=path.match(/^\/api\/feedback\/([a-zA-Z0-9-]{1,50})\/(h?\d{4}-\d{2})$/);
   if(feedback&&(month(feedback[2])||hijriDates(feedback[2]).length)){
    const [,sid,period]=feedback;
+   const manage=role==='teacher'&&!!await allowedTeacher(sid);
    const hd=period.startsWith('h')?hijriDates(period):null;
    const lo=hd?hd[0]:period+'-01', hi=hd?hd.at(-1):period+'-31';
    if(method==='GET'){
-    const out=await env.DB.prepare('SELECT r.revision, r.signer, r.note, r.created_at AS createdAt FROM guardian_responses r JOIN guardian_sheets s ON r.student_id=s.student_id AND r.guardian_email=s.guardian_email WHERE r.student_id=? AND r.month=? AND (?=1 OR s.guardian_email=?) ORDER BY r.created_at DESC LIMIT 40').bind(sid,period,owner?1:0,em).all();
+    const out=await env.DB.prepare('SELECT r.revision, r.signer, r.note, r.created_at AS createdAt FROM guardian_responses r JOIN guardian_sheets s ON r.student_id=s.student_id AND r.guardian_email=s.guardian_email WHERE r.student_id=? AND r.month=? AND (?=1 OR s.guardian_email=?) ORDER BY r.created_at DESC LIMIT 40').bind(sid,period,manage?1:0,em).all();
     return json({responses:out.results});
    }
-   if(method==='POST'&&!owner){
+   if(method==='POST'&&role!=='teacher'){
     if(!sameOrigin(req,u,env))return json({error:'الطلب ليس من داخل الموقع.'},403);
     const b=await parse(req,5000), signer=str(b?.signer,110), note=str(b?.note,750);
     if(!b||!Number.isSafeInteger(b.revision)||b.revision<1||!validId(b.requestId)||!(signer||note)||signer&&!b.ack)return json({error:'اكتب ملاحظة أو اكتب الاسم وأقر بالاطلاع.'},400);
@@ -65,20 +138,20 @@ export default {async fetch(req,env){
    }
    return json({error:'التوقيع والملاحظات لولي الأمر المصرّح له.'},403);
   }
-  if(!owner)return json({error:'هذا الإجراء للمعلم فقط.'},403);
+  if(role!=='teacher')return json({error:'هذا الإجراء للمعلم فقط.'},403);
   if(method==='GET'&&path==='/api/shares'){
-   const r=await env.DB.prepare('SELECT student_id AS id,guardian_email AS email,revision,updated_at AS updatedAt FROM guardian_sheets ORDER BY updated_at DESC').all();return json({shares:r.results});
+   const r=await env.DB.prepare('SELECT student_id AS id,guardian_email AS email,revision,updated_at AS updatedAt FROM guardian_sheets g WHERE EXISTS (SELECT 1 FROM wird_requests q JOIN wird_circles c ON c.id=q.circle_id WHERE q.id=g.student_id AND q.status=\'accepted\' AND c.teacher_id=?) OR (?=1 AND NOT EXISTS (SELECT 1 FROM wird_requests q WHERE q.id=g.student_id)) ORDER BY updated_at DESC').bind(userId,owner?1:0).all();return json({shares:r.results});
   }
   const m=path.match(/^\/api\/shares\/([a-zA-Z0-9-]{1,50})$/);
   if(!m||!['PUT','DELETE'].includes(method))return json({error:'غير موجود.'},404);
   if(!sameOrigin(req,u,env))return json({error:'الطلب ليس من داخل الموقع.'},403);
-  const id=m[1],b=await parse(req);
+  const id=m[1],grant=await allowedTeacher(id);if(!grant)return json({error:'هذه الورقة ليست ضمن حلقاتك.'},403);const b=await parse(req);
   if(!b||!Number.isSafeInteger(b.revision)||b.revision<0)return json({error:'بيانات الطلب غير صالحة.'},400);
   if(method==='DELETE'){
    const r=await env.DB.prepare('DELETE FROM guardian_sheets WHERE student_id=? AND revision=?').bind(id,b.revision).run();
    return r.meta.changes?json({ok:true}):json({error:'تغيّرت المشاركة. حدّث الصفحة ثم أعد المحاولة.'},409);
   }
-  const who=email(b.email),sheet=clean(b.sheet,id);if(!sheet||!validEmail(who)||who===OWNER)return json({error:'أدخل بريد ولي أمر مختلفًا عن حساب المعلم.'},400);
+  const who=email(b.email),sheet=clean(b.sheet,id);if(!grant.legacy&&who!==grant.email)return json({error:'تُشارك الورقة فقط مع ولي الأمر صاحب الطلب المقبول.'},403);if(!sheet||!validEmail(who)||who===OWNER)return json({error:'أدخل بريد ولي أمر مختلفًا عن حساب المعلم.'},400);
   const content=JSON.stringify(sheet),at=new Date().toISOString();
   if(new TextEncoder().encode(content).byteLength>240000)return json({error:'حجم الورقة كبير جدًا.'},413);
   const r=b.revision===0

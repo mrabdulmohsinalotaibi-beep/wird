@@ -9,7 +9,7 @@ let allowDiscard=true,prompts=0;globalThis.window={addEventListener(){},setInter
 globalThis.location=new URL('https://wird.example.test/');
 globalThis.localStorage={getItem(){return null},setItem(){}};
 const requests=[];
-globalThis.fetch=async url=>{requests.push(url);return Response.json(url==='/api/me'?{role:'teacher'}:{shares:[]});};
+globalThis.fetch=async url=>{requests.push(url);return Response.json(url==='/api/me'?{role:'teacher',owner:true}:url==='/api/enrollment'?{circles:[],requests:[]}:{shares:[]});};
 await import('./web/app.mjs?teacher');await new Promise(r=>setTimeout(r,10));
 assert.match(el('#view').innerHTML,/سجل التسميع/);
 const count=()=>el('#view').innerHTML.match(/data-cell=/g)?.length??0;
@@ -60,7 +60,7 @@ click({action:'back'});assert.match(el('#view').innerHTML,/دفعة التقار
 click({action:'back'});click({action:'daily-all'});click({action:'daily-prepare'});
 assert.match(el('#view').innerHTML,/٣ تقرير/);
 
-globalThis.fetch=async url=>Response.json(url==='/api/me'?{role:'guardian'}:url==='/api/guardian'?{sheets:[{id:'s1',name:'اختبار ولي الأمر',group:'صف تجريبي',log:[{d:new Date().toISOString().slice(0,10),memo:'تسميع تجريبي',attendance:'حاضر'}],plans:[],revision:1}]}:{responses:[]});
+globalThis.fetch=async url=>Response.json(url==='/api/me'?{role:'guardian',registered:true}:url==='/api/guardian'?{sheets:[{id:'s1',name:'اختبار ولي الأمر',group:'صف تجريبي',log:[{d:new Date().toISOString().slice(0,10),memo:'تسميع تجريبي',attendance:'حاضر'}],plans:[],revision:1}]}:{responses:[]});
 await import('./web/app.mjs?guardian');await new Promise(r=>setTimeout(r,10));
 assert.match(el('#view').innerHTML,/اختبار ولي الأمر/);
 assert.ok(!el('#view').innerHTML.includes('data-edit='));
@@ -76,3 +76,12 @@ assert.match(el('#view').innerHTML,/ورقة قراءة اختبار/);
 assert.match(el('#view').innerHTML,/ورقة التسميع الشهرية/);
 assert.doesNotMatch(el('#view').innerHTML,/data-edit=|guardian-feedback|خطة التسميع|اختر طالبًا/);
 assert.match(el('.notice').textContent,/للمشاهدة فقط/);
+globalThis.location=new URL('https://wird.example.test/');
+globalThis.fetch=async()=>Response.json({error:'سجّل الدخول أولًا.'},{status:401});
+await import('./web/app.mjs?guest');await new Promise(r=>setTimeout(r,10));
+assert.match(el('#view').innerHTML,/signin-with-chatgpt/);assert.doesNotMatch(el('#view').innerHTML,/الطالب التجريبي|ورقة الطالب/);
+globalThis.fetch=async()=>Response.json({role:'new',registered:false});
+await import('./web/app.mjs?signup');await new Promise(r=>setTimeout(r,10));
+assert.match(el('#view').innerHTML,/value="teacher"/);
+assert.match(el('#view').innerHTML,/value="center"/);
+assert.match(el('#view').innerHTML,/value="guardian"/);

@@ -3,17 +3,22 @@ const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=
 const date=formatHijriDay;
 const num=n=>new Intl.NumberFormat('ar-SA').format(n);
 const span=a=>a?.length?a.map(x=>NAMES[x.s]+' '+num(x.from)+(x.from===x.to?'':' إلى '+num(x.to))).join('، '):'مراجعة عامة';
-const key='athat-wird-demo-v1',today=dateISO();
+const legacyKey='athat-wird-demo-v1',today=dateISO();let key=legacyKey,holdsKey='wird-shares-revisions-v1';
 const initial={selected:'t1',students:[{id:'t1',name:'الطالب التجريبي ١',group:'الأول المتوسط · الفصل ١',log:[{d:lastTeachingDay(today),attendance:'حاضر',rating:'متقن',memo:'سورة النبأ، ١ إلى ١٠',review:'الإخلاص والفلق',next:'سورة النبأ، ١١ إلى ١٦',outcome:'اكتمل'}],plans:[]},{id:'t2',name:'الطالب التجريبي ٢',group:'الأول المتوسط · الفصل ١',log:[],plans:[]}]};
-let state=structuredClone(initial);try{const p=JSON.parse(localStorage.getItem(key));if(p?.students?.length&&p.students.every(s=>Array.isArray(s.log)&&Array.isArray(s.plans)))state=p;}catch{}
+let state=structuredClone(initial);
 let tab='register',guardian=false,preview=null,planDraft=null,status='',role='loading', shares={}, holds={}, busy=false, selectedRemote=null;
 let period=hijriKey(today), anchor=today, mode='month', recordBack='register', feedbackStore=new Map(),feedbackLoading=new Set(), feedbackDraft=null;
+let identity=null,enrollment={circles:[],requests:[]},joinCircle=null,requestDetail=null;
+const joinId=/^\/join\/([a-f0-9-]{36})$/.exec(location.pathname)?.[1];
+const requestId=/^\/request\/([a-f0-9-]{36})$/.exec(location.pathname)?.[1];
+const signin=()=>'/signin-with-chatgpt?return_to='+encodeURIComponent(/^\/(read|join|request)\/[a-zA-Z0-9-]{1,50}$/.test(location.pathname)?location.pathname+location.search:'/');
+const enrollmentReturn=()=>role==='teacher'?'سجل الطلاب':'ورقة الطالب';
 const readId=/^\/read\/([a-zA-Z0-9-]{1,50})$/.exec(location.pathname)?.[1];
 const wantedMonth=readId?new URLSearchParams(location.search).get('month'):null;if(hijriDates(wantedMonth).length)period=wantedMonth;
 let remoteSheets=[], refreshBusy=false, pending=new Map(), publishQueue=Promise.resolve();
 let sheetBack='register',dailyPaperBack='daily',dirty=false,dailyDay=today,dailyDemo=false,dailySelected=null,dailyWeekly=false,dailyChecked=new Set(),dailyQueue=[];
 const tracked=new Set(['record','plan','share-form','student-form','teacher-form','guardian-feedback','guardian-mobile']);
-const returnLabel=()=>tab==='record'?(recordBack==='sheet'?'ورقة الطالب':'سجل الطلاب'):tab==='plans'?'ورقة الطالب':tab==='roster'||tab==='daily'?'سجل الطلاب':tab==='daily-dispatch'?'قائمة التقارير':tab==='daily-paper'?(dailyPaperBack==='daily-dispatch'?'دفعة التقارير':'قائمة التقارير'):tab==='sheet'&&guardian&&role==='teacher'?'عرض المعلم':tab==='sheet'&&role==='teacher'?(sheetBack==='roster'?'الطلاب والمعلم':'سجل الطلاب'):'';
+const returnLabel=()=>tab==='request'?'الطلبات والحلقات':tab==='enrollment'?enrollmentReturn():tab==='record'?(recordBack==='sheet'?'ورقة الطالب':'سجل الطلاب'):tab==='plans'?'ورقة الطالب':tab==='roster'||tab==='daily'?'سجل الطلاب':tab==='daily-dispatch'?'قائمة التقارير':tab==='daily-paper'?(dailyPaperBack==='daily-dispatch'?'دفعة التقارير':'قائمة التقارير'):tab==='sheet'&&guardian&&role==='teacher'?'عرض المعلم':tab==='sheet'&&role==='teacher'?(sheetBack==='roster'?'الطلاب والمعلم':'سجل الطلاب'):'';
 function resetDraft(){dirty=false;feedbackDraft=null;planDraft=null;preview=null;}
 function discardAllowed(){
  if(dirty&&!window.confirm('عندك تغييرات غير محفوظة. هل تريد الرجوع بدون حفظها؟'))return false;
@@ -21,7 +26,9 @@ function discardAllowed(){
 }
 function goBack(){
  if(!returnLabel()||!discardAllowed())return;
- if(tab==='record')tab=recordBack;
+ if(tab==='request')tab='enrollment';
+ else if(tab==='enrollment')tab=role==='teacher'?'register':'sheet';
+ else if(tab==='record')tab=recordBack;
  else if(tab==='plans')tab='sheet';
  else if(tab==='roster'||tab==='daily')tab='register';
  else if(tab==='daily-dispatch')tab='daily';
@@ -35,8 +42,37 @@ function backBar(){
 }
 window.addEventListener('beforeunload',e=>{if(!dirty)return;e.preventDefault();e.returnValue='';});
 
-try{holds=JSON.parse(localStorage.getItem('wird-shares-revisions-v1')||'{}');}catch{}
-const remember=()=>{try{localStorage.setItem('wird-shares-revisions-v1',JSON.stringify(holds));}catch{}};
+const remember=()=>{try{localStorage.setItem(holdsKey,JSON.stringify(holds));}catch{}};
+function openTeacherStorage(){
+ key=identity.owner?legacyKey:'wird-teacher-v2:'+identity.accountKey;holdsKey=identity.owner?'wird-shares-revisions-v1':'wird-shares-v2:'+identity.accountKey;
+ state=identity.owner?structuredClone(initial):{selected:'',students:[],teacherName:identity.name||''};
+ try{const p=JSON.parse(localStorage.getItem(key));if(Array.isArray(p?.students)&&p.students.every(v=>Array.isArray(v.log)&&Array.isArray(v.plans)))state=p;}catch{}
+ try{holds=JSON.parse(localStorage.getItem(holdsKey)||'{}')||{};}catch{holds={};}
+}
+async function loadEnrollment(){
+ enrollment=await api('/api/enrollment');
+ if(role==='teacher'){
+  let changed=false;
+  for(const req of enrollment.requests){
+   if(req.status!=='accepted'||state.students.some(s=>s.id===req.id))continue;
+   const s=req.sheet||{id:req.id,name:req.student,group:req.circle,log:[],plans:[]};
+   state.students.push(s);if(req.revision)holds[s.id]=req.revision;changed=true;
+  }
+  if(changed){state.selected=state.selected||state.students[0]?.id;remember();try{localStorage.setItem(key,JSON.stringify(state));}catch{}}
+ }
+ if(joinId&&role!=='teacher'){try{joinCircle=await api('/api/join/'+joinId);}catch(e){status=e.message;}}
+}
+async function openRequest(id){
+ try{requestDetail=await api('/api/enrollment/'+id);tab='request';}
+ catch(e){status=e.message;}
+ render();
+}
+async function copyTask(path,message){
+ const value=new URL(path,location.origin).href;
+ try{await navigator.clipboard.writeText(value);status=message;}catch{status=value;}
+ render();
+}
+
 async function api(path,method='GET',body){
  const r=await fetch(path,{method,credentials:'same-origin',cache:'no-store',...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});
  const d=await r.json();if(!r.ok){const e=new Error(d.error||'تعذر الاتصال.');e.code=r.status;throw e;}return d;
@@ -77,18 +113,26 @@ async function boot(){
    role='reader';guardian=true;tab='sheet';
    await refreshReader();return;
   }
-  role=(await api('/api/me')).role;
+  identity=await api('/api/me');role=identity.role;
+  if(role==='new'&&joinId){try{joinCircle=await api('/api/join/'+joinId);}catch(e){status=e.message;}}
   if(role==='teacher'){
-   try{shares=Object.fromEntries((await api('/api/shares')).shares.map(v=>[v.id,v]));}catch(e){status=e.message;}
-   if(location.pathname==='/guardian'){guardian=true;tab='sheet';}
+   openTeacherStorage();
+   try{shares=Object.fromEntries((await api('/api/shares')).shares.map(v=>[v.id,v]));await loadEnrollment();}catch(e){status=e.message;}
+   if(location.pathname==='/guardian'&&student()){guardian=true;tab='sheet';}
   }
-  if(role==='guardian'){tab='sheet';await loadGuardian();window.setInterval(()=>{if(document.visibilityState==='visible'&&!document.querySelector('#guardian-feedback:focus-within')&&!feedbackDraft)void loadGuardian();},30000);}
- }catch(e){role='blocked';status=e.message;}
+  if(role==='guardian'){
+   tab=joinId?'enrollment':'sheet';
+   await loadGuardian();
+   try{await loadEnrollment();}catch(e){status=e.message;}
+   window.setInterval(()=>{if(tab==='sheet'&&document.visibilityState==='visible'&&!document.querySelector('#guardian-feedback:focus-within')&&!feedbackDraft)void loadGuardian();},30000);
+  }
+  if(requestId&&['teacher','guardian'].includes(role))await openRequest(requestId);
+ }catch(e){role=e.code===401?'signin':'blocked';status=e.code===401?'':e.message;}
  render();
 }
 async function refreshReader(){
  try{const {sheet}=await api('/api/read/'+readId);remoteSheets=sheet?[sheet]:[];selectedRemote=sheet?.id;status='';}
- catch(e){remoteSheets=[];selectedRemote=null;status=e.message;}
+ catch(e){remoteSheets=[];selectedRemote=null;status=e.message;if(e.code===401)role='signin';}
  render();void loadFeedback(true);
 }
 window.addEventListener('online',()=>{if(role==='reader')void refreshReader();if(role==='teacher')for(const s of pending.values())void syncShared(s);if(role==='guardian')void loadGuardian();});
@@ -131,7 +175,7 @@ function feedback(s,entries){
 }
 function register(){
  const dates=dayRange(mode,anchor,period);
- return '<div class="hero hero-register screen"><div class="row"><div><h1>سجل التسميع</h1><p class="sub">جميع الطلاب في جدول واحد. اضغط خلية للرصد أو اسم الطالب لفتح ورقته. الجمعة والسبت إجازة.</p></div><div class="actions register-actions"><button class="primary" data-tab="daily">مشاركة رصد اليوم</button><button data-tab="roster">الطلاب والمعلم</button></div></div></div>'+
+ return '<div class="hero hero-register screen"><div class="row"><div><h1>سجل التسميع</h1><p class="sub">جميع الطلاب في جدول واحد. اضغط خلية للرصد أو اسم الطالب لفتح ورقته. الجمعة والسبت إجازة.</p></div><div class="actions register-actions"><button class="primary" data-tab="daily">مشاركة رصد اليوم</button><button data-tab="roster">الطلاب والمعلم</button><button data-tab="enrollment">الحلقات والطلبات</button></div></div></div>'+
  '<div class="row screen controls"><div class="period-select" aria-label="مدة عرض السجل">'+[['day','يومي'],['week','أسبوعي'],['month','شهري']].map(([m,l])=>'<button data-mode="'+m+'" aria-pressed="'+(mode===m)+'">'+l+'</button>').join('')+'</div>'+
  (mode==='month'?monthChooser():hInput('anchor',anchor,'التاريخ الهجري'))+'</div>'+
  '<div class="register-scroll" tabindex="0" aria-label="جدول الطلاب قابل للتمرير"><table class="register"><thead><tr><th scope="col">الطالب</th>'+dates.map(d=>'<th scope="col"'+(isWeekend(d)?' class="day-off"':'')+'>'+esc(date(d))+(isWeekend(d)?'<small>إجازة</small>':'')+'</th>').join('')+'</tr></thead><tbody>'+
@@ -220,9 +264,32 @@ function dailyPaper(){
  return '<div class="row actions screen"><button data-action="print">طباعة أو حفظ PDF</button>'+(wa?'<a class="wa-button" href="'+esc(wa)+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">فتح واتساب</a>':'')+'</div><article class="paper daily-paper"><div class="paper-head"><div class="paper-mark"><img src="/logo.png" width="1254" height="1254" alt="وِرد الذات"></div><h1>'+(e.weekly?'ورقة التسميع الأسبوعية':'ورقة التسميع اليومية')+'</h1><p>'+esc(rangeLabel())+'</p></div><div class="daily-text">'+esc(e.weekly?body.split('\n\n').slice(2).join('\n\n'):body.split('\n').slice(2).join('\n'))+'</div>'+(e.demo?'<p class="notice">بيانات افتراضية للمعاينة فقط</p>':'')+'</article><details class="screen card"><summary>معاينة محتوى التقرير داخل الموقع</summary><p class="daily-text">'+esc(body)+'</p></details>';
 }
 const mobileEditor=(s)=>'<details class="mobile-editor"><summary>رقم واتساب ولي الأمر</summary><form id="guardian-mobile" data-student="'+esc(s.id)+'"><label>رقم الجوال السعودي<input type="tel" name="mobile" dir="ltr" maxlength="22" value="'+esc(s.guardianMobile||'')+'" placeholder="05XXXXXXXX"></label><p class="sub">اتركه فارغًا لإزالة الرقم. تحقق من أن الرقم لولي الأمر قبل الحفظ.</p><button class="primary">حفظ الرقم على الجهاز</button></form></details>';
-function roster(){return '<h1>طلاب الحلقة</h1><form class="card" id="teacher-form"><h2>بيانات المعلم</h2><label>اسم المعلم<input name="teacherName" maxlength="110" value="'+esc(state.teacherName)+'" required></label><p class="sub">يظهر الاسم أعلى ورقة الطالب وعند الطباعة، وفي الورقة التي تُشارك مع ولي الأمر.</p><div class="actions"><button class="primary">حفظ اسم المعلم</button></div></form><p class="sub">بيانات افتراضية للتجربة فقط.</p><div class="card">'+state.students.map(s=>'<div class="line row"><div><b>'+esc(s.name)+'</b><div class="sub">'+esc(s.group)+'</div></div><button data-open="'+esc(s.id)+'">فتح الورقة</button>'+mobileEditor(s)+'</div>').join('')+'</div><form class="card" id="student-form"><h2>إضافة طالب تجريبي</h2><div class="grid">'+field('اسم افتراضي','name')+field('صف أو حلقة','group')+'</div><div class="actions"><button class="primary">إضافة</button></div></form>';}
+function roster(){return '<h1>طلاب الحلقة</h1><form class="card" id="teacher-form"><h2>بيانات المعلم</h2><label>اسم المعلم<input name="teacherName" maxlength="110" value="'+esc(state.teacherName)+'" required></label><p class="sub">يظهر الاسم أعلى ورقة الطالب وعند الطباعة، وفي الورقة التي تُشارك مع ولي الأمر.</p><div class="actions"><button class="primary">حفظ اسم المعلم</button></div></form><p class="sub">بيانات افتراضية للتجربة فقط.</p><div class="card">'+state.students.map(s=>'<div class="line row"><div><b>'+esc(s.name)+'</b><div class="sub">'+esc(s.group)+'</div></div><button data-open="'+esc(s.id)+'">فتح الورقة</button>'+mobileEditor(s)+'</div>').join('')+'</div>'+(identity?.owner?'<form class="card" id="student-form"><h2>إضافة طالب تجريبي</h2><div class="grid">'+field('اسم افتراضي','name')+field('صف أو حلقة','group')+'</div><div class="actions"><button class="primary">إضافة</button></div></form>':'');}
+const statusName=x=>({pending:'بانتظار المعلم',accepted:'مقبول',declined:'مرفوض'}[x]||'غير معروف');
+const logoutLink='<a class="wa-button" target="_top" href="/signout-with-chatgpt?return_to=%2F">تسجيل الخروج</a>';
+function enrollmentPage(){
+ const own=role==='teacher',list=enrollment.requests;
+ const cs=own?'<div class="card"><h2>حلقاتي</h2>'+(enrollment.circles.length?enrollment.circles.map(c=>'<div class="line row"><b>'+esc(c.title)+'</b><button data-circle-link="'+esc(c.id)+'">نسخ رابط انضمام ولي الأمر</button></div>').join(''):'<p>أنشئ حلقة لتشارك رابط الانضمام مع أولياء الأمور.</p>')+'<form id="new-circle" class="actions"><label>اسم الحلقة<input name="title" required maxlength="105" placeholder="مثال: حلقة الإتقان"></label><button class="primary" '+(busy?'disabled':'')+'>إنشاء حلقة</button></form></div>':
+ (identity?.registered?'<form class="card" id="join-form"><h2>طلب إضافة طالب للحلقة</h2>'+(joinCircle?'<p>الحلقة: <b>'+esc(joinCircle.title)+'</b></p><input type="hidden" name="circle" value="'+esc(joinCircle.id)+'">':'<label>رابط الانضمام أو رمز الحلقة<input name="circle" maxlength="350" required dir="ltr"></label>')+'<label>اسم الطالب<input name="student" maxlength="110" required></label><p class="sub">يصل الطلب إلى معلم الحلقة فقط. لا يظهر الطالب في سجله حتى يقبل الطلب.</p><button class="primary" '+(busy?'disabled':'')+'>إرسال طلب الإضافة</button></form>':'<div class="card"><p>أكمل تسجيلك كولي أمر لتقديم طلب إضافة.</p><form id="register-account"><label>اسم ولي الأمر<input name="name" required maxlength="100"></label><input type="hidden" name="role" value="guardian"><div class="actions"><button class="primary">تفعيل حساب ولي الأمر</button></div></form></div>');
+ return '<div class="hero row"><div><h1>'+(own?(identity?.accountType==='center'?'إدارة حلقات التحفيظ':'الحلقات وطلبات الانضمام'):'طلبات انضمام أبنائي')+'</h1><p class="sub">التسجيل والاطلاع محميان بحساب الموقع.</p></div>'+logoutLink+'</div>'+cs+'<div class="card"><div class="row"><h2>قائمة الطلبات</h2><button data-action="refresh-enrollment">تحديث</button></div>'+(list.length?list.map(q=>'<div class="line row"><div><b>'+esc(q.student)+'</b><p class="sub">'+esc(q.circle)+'</p></div><span class="chip">'+statusName(q.status)+'</span><button data-enroll-request="'+esc(q.id)+'">فتح الطلب</button></div>').join(''):'<p>ما فيه طلبات حتى الآن.</p>')+'</div>';
+}
+function requestPage(){
+ const q=requestDetail;if(!q)return enrollmentPage();
+ const link='/request/'+q.id,wa='https://wa.me/?text='+encodeURIComponent('السلام عليكم، هذا رابط طلب إضافة طالب إلى حلقة التحفيظ في وِرد الذات:\n'+new URL(link,location.origin).href);
+ return '<article class="card"><h1>طلب انضمام للحلقة</h1><p><b>الطالب:</b> '+esc(q.student)+'</p><p><b>الحلقة:</b> '+esc(q.circle)+'</p><p><span class="chip">'+statusName(q.status)+'</span></p><div class="actions">'+
+ (q.canDecide?'<button class="primary" data-decision="accepted" '+(busy?'disabled':'')+'>قبول وإضافة للسجل</button><button data-decision="declined" '+(busy?'disabled':'')+'>رفض الطلب</button>':
+ role==='guardian'?'<button data-request-link="'+esc(q.id)+'">نسخ رابط الطلب للمعلم</button><a class="wa-button" target="_blank" rel="noopener noreferrer" href="'+esc(wa)+'">فتح واتساب لإرسال الرابط</a>':'')+'</div></article>';
+}
+function registerPage(){
+ return '<div class="hero"><h1>تسجيل حساب في وِرد الذات</h1><p class="sub">حساب المعلم يدير حلقاته، وولي الأمر يرسل طلب إضافة ابنه ويتابع ورقته بعد القبول.</p></div><form id="register-account" class="card"><label>الاسم<input name="name" maxlength="100" required></label><label>نوع الحساب<select name="role"><option value="guardian">ولي أمر</option>'+(joinId?'':'<option value="teacher">معلّم</option><option value="center">مسؤول التحفيظ</option>')+'</select></label><div class="actions"><button class="primary" '+(busy?'disabled':'')+'>إنشاء الحساب</button>'+logoutLink+'</div></form>';
+}
 function render(){
  const view=$('#view'),nav=$('#nav'),previous=$('#share-box')?.open;
+ if(role==='signin'||role==='new'){
+  nav.innerHTML='';$('.notice').textContent='سجلات الطلاب وطلبات الانضمام لا تُعرض دون تسجيل الدخول.';
+  view.innerHTML=role==='signin'?'<div class="hero"><h1>'+(joinId?'الانضمام إلى حلقة تحفيظ':'التسجيل في وِرد الذات')+'</h1><p>ادخل بحسابك لإنشاء مساحة معلم أو ولي أمر.</p><div class="actions"><a class="wa-button" target="_top" href="'+esc(signin())+'">الدخول والتسجيل باستخدام ChatGPT</a></div></div>':registerPage();
+  $('#status').textContent=status;return;
+ }
  if(role==='loading'||role==='blocked'){nav.innerHTML='';view.innerHTML='<p class="empty">'+(role==='loading'?'جارٍ التحقق من الوصول…':'يلزم الدخول بالحساب الذي دُعي إلى الموقع.')+'</p>';$('#status').textContent=status;return}
  if(role==='reader'){
   $('.notice').textContent='هذه الورقة للمشاهدة فقط. لا يمكن التعديل أو التوقيع من هذا الرابط.';
@@ -232,30 +299,38 @@ function render(){
  if(role==='guardian'){
   guardian=true;const s=student();
   $('.notice').textContent='هذه مساحة ولي الأمر. لا تظهر إلا أوراق الطلاب المرتبطة بالبريد المدعو.';
-  nav.innerHTML=s?'<button data-tab="sheet">ورقة الطالب</button><button data-tab="plans">خطة التسميع</button><button data-action="refresh-guardian">تحديث</button>':'<button data-action="refresh-guardian">تحديث</button>';
-  view.innerHTML=s?backBar()+(remoteSheets.length>1?'<label>الطالب<select id="remote-student">'+remoteSheets.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===selectedRemote?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label>':'')+(tab==='plans'?plans(s):sheet(s)):'<p class="empty">لم تُربط أي ورقة ببريدك. اطلب من المعلم التحقق من بريد الدعوة.</p>';
+  nav.innerHTML=(s?'<button data-tab="sheet">ورقة الطالب</button><button data-tab="plans">خطة التسميع</button>':'')+'<button data-tab="enrollment">طلبات الانضمام</button>';
+  view.innerHTML=tab==='enrollment'||tab==='request'?backBar()+(tab==='request'?requestPage():enrollmentPage()):s?backBar()+(remoteSheets.length>1?'<label>الطالب<select id="remote-student">'+remoteSheets.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===selectedRemote?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label>':'')+(tab==='plans'?plans(s):sheet(s)):'<p class="empty">لم تُربط أي ورقة ببريدك. اطلب من المعلم التحقق من بريد الدعوة.</p>';
   $('#status').textContent=status;return;
  }
  const s=student(),tabs=guardian?[['sheet','ورقة الطالب']]:[['register','سجل الطلاب'],['sheet','ورقة الطالب']];
  $('#nav').innerHTML=tabs.map(([id,n])=>'<button data-tab="'+id+'" '+(tab===id?'aria-current="page"':'')+'>'+n+'</button>').join('');
- $('#view').innerHTML=backBar()+(!guardian&&tab==='sheet'?'<div class="row">'+pick()+'<button data-action="guardian">معاينة ولي الأمر</button></div>':guardian?'<div class="screen"><p class="muted">محاكاة لعرض ولي الأمر لهذا الطالب فقط.</p></div>':'')+
- (tab==='daily'&&!guardian?dailyList():tab==='daily-dispatch'&&!guardian?dailyDispatch():tab==='daily-paper'&&!guardian?dailyPaper():tab==='register'&&!guardian?register():tab==='record'&&!guardian?record(s):tab==='plans'?plans(s):tab==='roster'&&!guardian?roster():sheet(s)+(!guardian?shareForm(s):''));
+ $('#view').innerHTML=backBar()+(!guardian&&tab==='sheet'&&s?'<div class="row">'+pick()+'<button data-action="guardian">معاينة ولي الأمر</button></div>':guardian?'<div class="screen"><p class="muted">محاكاة لعرض ولي الأمر لهذا الطالب فقط.</p></div>':'')+
+ (tab==='enrollment'?enrollmentPage():tab==='request'?requestPage():!s&&!['roster','register'].includes(tab)?'<p class="empty">لم يُقبل أي طالب بعد. افتح «الحلقات والطلبات» لإنشاء حلقة ومراجعة الطلبات.</p>':tab==='daily'&&!guardian?dailyList():tab==='daily-dispatch'&&!guardian?dailyDispatch():tab==='daily-paper'&&!guardian?dailyPaper():tab==='register'&&!guardian?register():tab==='record'&&!guardian?record(s):tab==='plans'?plans(s):tab==='roster'&&!guardian?roster():sheet(s)+(!guardian?shareForm(s):''));
  if(previous&&$('#share-box'))$('#share-box').open=true;
  $('#status').textContent=status;
  if(preview&&tab==='plans'&&!guardian)document.querySelector('[data-action="accept-plan"]')?.closest('article')?.scrollIntoView({block:'nearest'});
 }
 function error(e){status=e.message;$('#status').textContent=status;}
 document.addEventListener('click',e=>{
- const b=e.target.closest('button');if(!b||(!b.dataset.tab&&!b.dataset.action&&!b.dataset.edit&&!b.dataset.open&&!b.dataset.move&&!b.dataset.remove&&!b.dataset.cell&&!b.dataset.mode&&!b.dataset.month&&!b.dataset.dailyPaper&&!b.dataset.reportPeriod))return;
+ const b=e.target.closest('button');if(!b||(!b.dataset.tab&&!b.dataset.action&&!b.dataset.edit&&!b.dataset.open&&!b.dataset.move&&!b.dataset.remove&&!b.dataset.cell&&!b.dataset.mode&&!b.dataset.month&&!b.dataset.dailyPaper&&!b.dataset.reportPeriod&&!b.dataset.circleLink&&!b.dataset.enrollRequest&&!b.dataset.requestLink&&!b.dataset.decision))return;
  const {action,edit,open,move,remove}=b.dataset;
  status='';
  if(action==='back'){goBack();return;}
- if(b.dataset.tab){if(tab===b.dataset.tab)return;if(!discardAllowed())return;if(b.dataset.tab==='sheet'&&role==='teacher'&&!guardian&&tab==='register')sheetBack='register';tab=b.dataset.tab;render();void loadFeedback(true);return}
+ if(b.dataset.tab){if(tab===b.dataset.tab)return;if(!discardAllowed())return;if(b.dataset.tab==='sheet'&&role==='teacher'&&!guardian&&tab==='register')sheetBack='register';tab=b.dataset.tab;render();if(tab==='enrollment')void loadEnrollment().then(render).catch(error);else void loadFeedback(true);return}
  if(action==='print'){window.print();return}
  if(action==='guardian'){if(!discardAllowed())return;guardian=true;tab='sheet';render();return}
  if(action==='refresh-reader'&&role==='reader'){void refreshReader();return;}
  if(action==='refresh-guardian'&&role==='guardian'){void loadGuardian();return;}
  if(action==='teacher'&&role==='teacher'){guardian=false;tab='sheet';render();return}
+ if(action==='refresh-enrollment'){void loadEnrollment().then(render).catch(error);return;}
+ if(b.dataset.circleLink&&role==='teacher'){void copyTask('/join/'+b.dataset.circleLink,'نُسخ رابط الحلقة. شاركه مع أولياء الأمور.');return;}
+ if(b.dataset.requestLink&&role==='guardian'){void copyTask('/request/'+b.dataset.requestLink,'نُسخ رابط الطلب للمعلم.');return;}
+ if(b.dataset.enrollRequest){void openRequest(b.dataset.enrollRequest);return;}
+ if(b.dataset.decision&&role==='teacher'&&requestDetail?.canDecide&&!busy){
+  busy=true;const id=requestDetail.id;render();
+  void api('/api/enrollment/'+id,'POST',{decision:b.dataset.decision}).then(async()=>{await loadEnrollment();shares=Object.fromEntries((await api('/api/shares')).shares.map(x=>[x.id,x]));await openRequest(id);status=b.dataset.decision==='accepted'?'قُبل الطلب وأُضيف الطالب إلى سجل الحلقة.':'رُفض الطلب ولم يُضف الطالب.';}).catch(x=>{status=x.message}).finally(()=>{busy=false;render();});return;
+ }
  if(guardian||role!=='teacher')return;
  if(action==='copy-share'){const link=readonlySheetURL(location.origin,student().id,period);navigator.clipboard.writeText(link).then(()=>{status='نُسخ رابط ولي الأمر؛ لا يعمل إلا للبريد المدعو.';render();}).catch(()=>{status='رابط ولي الأمر: '+link;render();});return;}
  if(action==='revoke-share'){
@@ -280,6 +355,18 @@ document.addEventListener('change',e=>{const t=e.target;if(t.dataset?.recipient&
 document.addEventListener('input',e=>{if(tracked.has(e.target.form?.id)&&!(e.target.form?.id==='record'&&e.target.name==='d'))dirty=true;if(e.target.form?.id==='guardian-feedback'){const d=new FormData(e.target.form);feedbackDraft={signer:d.get('signer'),note:d.get('note'),ack:d.has('ack')};}if(e.target.form?.id==='plan'&&preview){preview=null;document.querySelector('[data-action="accept-plan"]')?.closest('article')?.remove();}});
 document.addEventListener('submit',e=>{
  e.preventDefault();
+ const ef=e.target;
+ if(['register-account','new-circle','join-form'].includes(ef.id)&&!busy){
+  const d=new FormData(ef);let task;
+  if(ef.id==='register-account'&&['new','guardian'].includes(role))task=()=>api('/api/register','POST',{name:d.get('name'),role:d.get('role')}).then(()=>location.reload());
+  if(ef.id==='new-circle'&&role==='teacher')task=()=>api('/api/circles','POST',{title:d.get('title')}).then(async()=>{await loadEnrollment();status='أُنشئت الحلقة. انسخ رابط الانضمام من قائمتها.';});
+  if(ef.id==='join-form'&&role==='guardian')task=()=>{
+   const value=String(d.get('circle')||'').trim(),m=/(?:^|\/join\/)([a-f0-9-]{36})(?:$|[?#])/.exec(value);
+   if(!m)throw Error('أدخل رابط انضمام الحلقة أو رمزها كما أرسله المعلم.');
+   return api('/api/enrollment','POST',{circle:m[1],student:d.get('student')}).then(async r=>{await loadEnrollment();await openRequest(r.id);status='وصل الطلب إلى قائمة المعلم. يمكنك مشاركة رابط الطلب معه.';});
+  };
+  if(task){busy=true;Promise.resolve().then(task).catch(x=>{status=x.message}).finally(()=>{busy=false;render();});return;}
+ }
  if(role==='guardian'&&e.target.id==='guardian-feedback'&&!busy){
   const s=student(),d=new FormData(e.target),signer=String(d.get('signer')||'').trim(),note=String(d.get('note')||'').trim(),ack=d.has('ack');
   if(!(signer||note)||signer&&!ack){error(new Error('اكتب ملاحظة أو وقّع بالاسم وفعّل إقرار الاطلاع.'));return;}
@@ -309,7 +396,7 @@ document.addEventListener('submit',e=>{
   const mobile=normalizeSaudiMobile(raw);if(raw&&!mobile)throw Error('اكتب رقم جوال سعودي صحيحًا مثل 05XXXXXXXX.');
   if(mobile)target.guardianMobile=mobile;else delete target.guardianMobile;
   dirty=false;commit(mobile?'حُفظ رقم ولي الأمر على هذا الجهاز.':'أُزيل الرقم من هذا الجهاز.');
- }else if(f.id==='student-form'){const name=String(d.get('name')).trim(),group=String(d.get('group')).trim();if(!name||!group)throw Error('اكتب الاسم الافتراضي والصف.');if(state.students.some(s=>s.name===name&&s.group===group))throw Error('هذا الطالب موجود بالفعل.');state.students.push({id:crypto.randomUUID(),name,group,log:[],plans:[]});dirty=false;commit('أضيف الطالب.');}
+ }else if(f.id==='student-form'&&identity?.owner){const name=String(d.get('name')).trim(),group=String(d.get('group')).trim();if(!name||!group)throw Error('اكتب الاسم الافتراضي والصف.');if(state.students.some(s=>s.name===name&&s.group===group))throw Error('هذا الطالب موجود بالفعل.');state.students.push({id:crypto.randomUUID(),name,group,log:[],plans:[]});dirty=false;commit('أضيف الطالب.');}
  render();
  }catch(e){error(e);}
 });
