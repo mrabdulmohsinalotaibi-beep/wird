@@ -8,10 +8,13 @@ const initial={selected:'t1',students:[{id:'t1',name:'الطالب التجري�
 let state=structuredClone(initial);
 let tab='register',guardian=false,preview=null,planDraft=null,status='',role='loading', shares={}, holds={}, busy=false, selectedRemote=null;
 let period=hijriKey(today), anchor=today, mode='month', recordBack='register', feedbackStore=new Map(),feedbackLoading=new Set(), feedbackDraft=null;
-let identity=null,phoneEnabled=false,phonePending=null,phoneNumber='',enrollment={circles:[],requests:[]},joinCircle=null,requestDetail=null;
+let identity=null,emailEnabled=false,emailSent=false,phoneEnabled=false,phonePending=null,phoneNumber='',enrollment={circles:[],requests:[]},joinCircle=null,requestDetail=null;
 const joinId=/^\/join\/([a-f0-9-]{36})$/.exec(location.pathname)?.[1];
 const requestId=/^\/request\/([a-f0-9-]{36})$/.exec(location.pathname)?.[1];
-const signin=()=>'/signin-with-chatgpt?return_to='+encodeURIComponent(/^\/(read|join|request)\/[a-zA-Z0-9-]{1,50}$/.test(location.pathname)?location.pathname+location.search:'/');
+const emailPath=()=>/^\/(read|join|request)\/[a-zA-Z0-9-]{1,50}$/.test(location.pathname)?location.pathname+location.search:'/';
+let emailProof=location.pathname==='/verify-email'?(new URLSearchParams(location.hash.slice(1)).get('token')||''):'';
+if(emailProof)window.history?.replaceState(null,'','/verify-email');
+
 const enrollmentReturn=()=>role==='teacher'?'سجل الطلاب':'ورقة الطالب';
 const readId=/^\/read\/([a-zA-Z0-9-]{1,50})$/.exec(location.pathname)?.[1];
 const wantedMonth=readId?new URLSearchParams(location.search).get('month'):null;if(hijriDates(wantedMonth).length)period=wantedMonth;
@@ -113,7 +116,8 @@ async function loadGuardian(){
 async function boot(){
  render();
  try{
-  try{phoneEnabled=(await api('/api/phone/config')).enabled===true;}catch{}
+  try{emailEnabled=(await api('/api/email/config')).enabled===true;}catch{}
+  if(location.pathname==='/verify-email'){role='verify-email';render();return;}
   if(readId){
    role='reader';guardian=true;tab='sheet';
    await refreshReader();return;
@@ -271,7 +275,7 @@ function dailyPaper(){
 const mobileEditor=(s)=>'<details class="mobile-editor"><summary>رقم واتساب ولي الأمر</summary><form id="guardian-mobile" data-student="'+esc(s.id)+'"><label>رقم الجوال السعودي<input type="tel" name="mobile" dir="ltr" maxlength="22" value="'+esc(s.guardianMobile||'')+'" placeholder="05XXXXXXXX"></label><p class="sub">اتركه فارغًا لإزالة الرقم. تحقق من أن الرقم لولي الأمر قبل الحفظ.</p><button class="primary">حفظ الرقم على هذا الجهاز</button></form></details>';
 function roster(){return '<h1>طلاب الحلقة</h1><form class="card" id="teacher-form"><h2>بيانات المعلم</h2><label>اسم المعلم<input name="teacherName" maxlength="110" value="'+esc(state.teacherName)+'" required></label><p class="sub">يظهر الاسم أعلى ورقة الطالب وعند الطباعة، وفي الورقة التي تُشارك مع ولي الأمر.</p><div class="actions"><button class="primary">حفظ اسم المعلم</button></div></form>'+contactPanel(true)+'<p class="sub">استخدم بيانات افتراضية عند الاختبار.</p><div class="card">'+state.students.map(s=>'<div class="line row"><div><b>'+esc(s.name)+'</b><div class="sub">'+esc(s.group)+'</div></div><button data-open="'+esc(s.id)+'">فتح الورقة</button>'+mobileEditor(s)+'</div>').join('')+'</div>'+(identity?.owner?'<form class="card" id="student-form"><h2>إضافة طالب تجريبي</h2><div class="grid">'+field('اسم افتراضي','name')+field('صف أو حلقة','group')+'</div><div class="actions"><button class="primary">إضافة</button></div></form>':'');}
 const statusName=x=>({pending:'بانتظار المعلم',accepted:'مقبول',declined:'مرفوض'}[x]||'غير معروف');
-const logoutLink=()=>identity?.loginMethod==='phone'?'<button type="button" data-action="phone-logout">تسجيل الخروج</button>':'<a class="wa-button" target="_top" href="/signout-with-chatgpt?return_to=%2F">تسجيل الخروج</a>';
+const logoutLink=()=>identity?.loginMethod==='email'?'<button type="button" data-action="email-logout">تسجيل الخروج</button>':identity?.loginMethod==='phone'?'<button type="button" data-action="phone-logout">تسجيل الخروج</button>':'<a class="wa-button" target="_top" href="/signout-with-chatgpt?return_to=%2F">تسجيل الخروج</a>';
 function phonePanel(purpose){
  if(!phoneEnabled)return '';
  if(phonePending&&phonePending.purpose===purpose)return '<form class="card" id="phone-check"><h2>أدخل رمز التحقق</h2><p>أرسلنا الرمز عبر واتساب للرقم الذي أدخلته. لا تشارك الرمز مع أحد.</p><label>رمز التحقق<input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required dir="ltr"></label><div class="actions"><button class="primary" '+(busy?'disabled':'')+'>تحقق ومتابعة</button><button type="button" data-action="phone-reset">تغيير الرقم أو طلب رمز جديد</button></div></form>';
@@ -297,9 +301,17 @@ function registerPage(){
 }
 function render(){
  const view=$('#view'),nav=$('#nav'),previous=$('#share-box')?.open;
+ if(role==='verify-email'){
+  nav.innerHTML='';$('.notice').textContent='رابط الدخول خاص، صالح مرة واحدة لمدة قصيرة.';
+  view.innerHTML=emailEnabled&&/^[a-f0-9]{64}$/.test(emailProof)?'<form class="card" id="email-consume"><h1>تأكيد الدخول إلى وِرد الذات</h1><p>اضغط للتأكد أنك أنت من طلب هذا الرابط.</p><button class="primary" '+(busy?'disabled':'')+'>تأكيد الدخول</button></form>':'<div class="card"><h1>رابط دخول غير متاح</h1><a href="/">العودة إلى صفحة البريد</a></div>';
+  $('#status').textContent=status;return;
+ }
  if(role==='signin'||role==='new'){
   nav.innerHTML='';$('.notice').textContent='سجلات الطلاب وطلبات الانضمام لا تُعرض دون تسجيل الدخول.';
-  view.innerHTML=role==='signin'?phonePanel('login')+'<div class="hero"><h1>'+(joinId?'الانضمام إلى حلقة تحفيظ':'التسجيل في وِرد الذات')+'</h1><p>ادخل بحساب بريدك الإلكتروني لإنشاء مساحة معلم أو ولي أمر.</p><div class="actions"><a class="wa-button" target="_top" href="'+esc(signin())+'">الدخول بالبريد عبر ChatGPT</a></div></div>':registerPage();
+  if(role==='new')view.innerHTML=registerPage();
+  else if(location.pathname==='/legacy')view.innerHTML='<div class="hero"><h1>دخول الحسابات الحالية</h1><p>هذه البوابة مخصّصة لمن سبق له إنشاء حساب. الحسابات الجديدة تُسجّل من صفحة البريد فقط.</p><div class="actions"><a class="wa-button" target="_top" href="/legacy/start">متابعة الدخول للحساب الحالي</a><a href="/">العودة</a></div></div>';
+  else view.innerHTML='<div class="hero"><h1>'+(joinId?'الانضمام إلى حلقة تحفيظ':'الدخول والتسجيل بالبريد')+'</h1><p>اطلب رابطًا خاصًا على بريدك للدخول وإنشاء حسابك.</p></div>'+
+   (emailEnabled?(!emailSent?'<form class="card" id="email-start"><label>البريد الإلكتروني<input name="email" type="email" autocomplete="email" required maxlength="254" dir="ltr"></label><div class="actions"><button class="primary" '+(busy?'disabled':'')+'>إرسال رابط الدخول</button></div></form>':'<div class="card"><p>تحقق من بريدك واضغط رابط الدخول. ينتهي بعد ١٥ دقيقة.</p><button data-action="email-retry">تغيير البريد</button></div>'):'<div class="card"><p>ربط إرسال روابط الدخول بالبريد لم يكتمل بعد، لذلك التسجيل الجديد متوقف مؤقتًا.</p></div>')+'<p><a href="/legacy">دخول الحسابات الحالية</a></p>';
   $('#status').textContent=status;return;
  }
  if(role==='loading'||role==='blocked'){nav.innerHTML='';view.innerHTML='<p class="empty">'+(role==='loading'?'جارٍ التحقق من الوصول…':'يلزم الدخول بالحساب الذي دُعي إلى الموقع.')+'</p>';$('#status').textContent=status;return}
@@ -328,6 +340,8 @@ document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b||(!b.dataset.tab&&!b.dataset.action&&!b.dataset.edit&&!b.dataset.open&&!b.dataset.move&&!b.dataset.remove&&!b.dataset.cell&&!b.dataset.mode&&!b.dataset.month&&!b.dataset.dailyPaper&&!b.dataset.reportPeriod&&!b.dataset.circleLink&&!b.dataset.enrollRequest&&!b.dataset.requestLink&&!b.dataset.decision))return;
  const {action,edit,open,move,remove}=b.dataset;
  status='';
+ if(action==='email-logout'){void api('/api/email/logout','POST',{}).then(()=>location.assign('/')).catch(error);return;}
+ if(action==='email-retry'){emailSent=false;render();return;}
  if(action==='phone-reset'){phonePending=null;render();return;}
  if(action==='phone-logout'){void api('/api/phone/logout','POST',{}).then(()=>location.assign('/signout-with-chatgpt?return_to=%2F')).catch(error);return;}
  if(action==='back'){goBack();return;}
@@ -370,6 +384,11 @@ document.addEventListener('input',e=>{if(tracked.has(e.target.form?.id)&&!(e.tar
 document.addEventListener('submit',e=>{
  e.preventDefault();
  const ef=e.target;
+ if(['email-start','email-consume'].includes(ef.id)&&emailEnabled&&!busy){
+  const d=new FormData(ef);busy=true;
+  const p=ef.id==='email-start'?api('/api/email/start','POST',{email:d.get('email'),returnPath:emailPath()}).then(()=>{emailSent=true;status=''}):api('/api/email/consume','POST',{token:emailProof}).then(r=>{emailProof='';location.assign(r.next||'/');});
+  void p.catch(e=>{status=e.message;}).finally(()=>{busy=false;render();});return;
+ }
  if(['phone-start','phone-check'].includes(ef.id)&&phoneEnabled&&!busy){
   const d=new FormData(ef);let task;
   if(ef.id==='phone-start'){

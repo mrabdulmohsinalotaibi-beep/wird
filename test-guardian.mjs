@@ -2,10 +2,21 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import worker from './dist/server/index.js';
-const db=new DatabaseSync(':memory:');db.exec(readFileSync('drizzle/0000_guardian_sheets.sql','utf8'));db.exec(readFileSync('drizzle/0001_guardian_responses.sql','utf8'));db.exec(readFileSync('drizzle/0002_enrollment.sql','utf8'));db.exec(readFileSync('drizzle/0004_contact_profiles.sql','utf8'));
+const db=new DatabaseSync(':memory:');db.exec(readFileSync('drizzle/0000_guardian_sheets.sql','utf8'));db.exec(readFileSync('drizzle/0001_guardian_responses.sql','utf8'));db.exec(readFileSync('drizzle/0002_enrollment.sql','utf8'));db.exec(readFileSync('drizzle/0004_contact_profiles.sql','utf8'));db.exec(readFileSync('drizzle/0005_email_access.sql','utf8'));
 const DB={batch:async statements=>{db.exec('BEGIN');try{const results=[];for(const q of statements)results.push(await q.run());db.exec('COMMIT');return results;}catch(e){db.exec('ROLLBACK');throw e;}},prepare(sql){return {bind(...a){const c=db.prepare(sql);return {all:async()=>({results:c.all(...a)}),first:async()=>c.get(...a),run:async()=>({meta:c.run(...a)})}}}}};
 const owner='teacher@example.test',parent='guardian-a@example.test',other='guardian-b@example.test',site='https://wird.example.test';
-function req(path,em=null,method='GET',payload,origin=site){return worker.fetch(new Request(site+path,{method,headers:{...(em?{'oai-authenticated-user-id':'test:'+em,'oai-authenticated-user-email':em}:{}),...(payload?{'content-type':'application/json',origin}:{})},body:payload?JSON.stringify(payload):undefined}),{DB,WIRD_OWNER_EMAIL:owner,WIRD_SITE_ORIGIN:site});}
+async function req(path,em=null,method='GET',payload,origin=site){
+ const headers={...(payload?{'content-type':'application/json',origin}:{})};
+ if(em?.toLowerCase()===owner){headers['oai-authenticated-user-id']='test:'+owner;headers['oai-authenticated-user-email']=owner;}
+ else if(em){
+  const e=em.toLowerCase(), t=crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().replaceAll('-','');
+  const digest=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t))).toString('hex');
+  db.prepare('INSERT OR IGNORE INTO wird_email_identities(email,user_id,created_at) VALUES(?,?,1)').run(e,'test:'+e);
+  db.prepare('INSERT INTO wird_email_sessions(digest,email,expires_at) VALUES(?,?,?)').run(digest,e,Math.round(Date.now()/1000)+300);
+  headers.cookie='__Host-wird_email='+t;
+ }
+ return worker.fetch(new Request(site+path,{method,headers,body:payload?JSON.stringify(payload):undefined}),{DB,WIRD_OWNER_EMAIL:owner,WIRD_SITE_ORIGIN:site});
+}
 const update=(em,id,email,name,revision=0,origin=site)=>req('/api/shares/'+id,em,'PUT',{email,revision,sheet:{name,teacherName:'معلم تجريبي',internal:'must-not-leak',plans:[],log:[{d:'2026-12-19',attendance:'حاضر',note:'مراجعة تجريبية'}]}},origin);
 const payload=(em)=>req('/api/guardian',em).then(r=>r.json());
 assert.equal((await req('/api/guardian')).status,401);

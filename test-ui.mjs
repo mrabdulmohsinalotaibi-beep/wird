@@ -79,7 +79,7 @@ assert.match(el('.notice').textContent,/للمشاهدة فقط/);
 globalThis.location=new URL('https://wird.example.test/');
 globalThis.fetch=async()=>Response.json({error:'سجّل الدخول أولًا.'},{status:401});
 await import('./web/app.mjs?guest');await new Promise(r=>setTimeout(r,10));
-assert.match(el('#view').innerHTML,/signin-with-chatgpt/);assert.match(el('#view').innerHTML,/الدخول بالبريد عبر ChatGPT/);assert.doesNotMatch(el('#view').innerHTML,/الطالب التجريبي|ورقة الطالب/);
+assert.match(el('#view').innerHTML,/الدخول والتسجيل بالبريد/);assert.doesNotMatch(el('#view').innerHTML,/ChatGPT|signin-with-chatgpt/);assert.doesNotMatch(el('#view').innerHTML,/الطالب التجريبي|ورقة الطالب/);
 globalThis.fetch=async()=>Response.json({role:'new',registered:false});
 await import('./web/app.mjs?signup');await new Promise(r=>setTimeout(r,10));
 assert.match(el('#view').innerHTML,/value="teacher"/);

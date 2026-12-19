@@ -25,7 +25,8 @@ async function parse(req,max=256000){
 export default {async fetch(req,env){
  const u=new URL(req.url),path=u.pathname,method=req.method;
  if(!path.startsWith('/api/')){
-  const fallback=path==='/guardian'||/^\/(read|join|request)\/[a-zA-Z0-9-]{1,50}$/.test(path)?'/':path;const mime={'/':'text/html','/app.mjs':'text/javascript','/core.mjs':'text/javascript','/style.css':'text/css','/logo.png':'image/png'};
+  if(path==='/legacy/start'&&method==='GET')return new Response(null,{status:302,headers:{...baseHeaders,location:'/signin-with-chatgpt?return_to=%2Flegacy','set-cookie':emailCookie(LEGACY_OFF_COOKIE,'',0)}});
+  const fallback=['/guardian','/legacy','/verify-email'].includes(path)||/^\/(read|join|request)\/[a-zA-Z0-9-]{1,50}$/.test(path)?'/':path;const mime={'/':'text/html','/app.mjs':'text/javascript','/core.mjs':'text/javascript','/style.css':'text/css','/logo.png':'image/png'};
   if(!Object.hasOwn(assets,fallback)||!['GET','HEAD'].includes(method))return new Response('Not found',{status:404,headers:baseHeaders});
   const img=fallback==='/logo.png',body=method==='HEAD'?null:img?Uint8Array.from(atob(assets[fallback]),c=>c.charCodeAt(0)):assets[fallback];
   return new Response(body,{headers:{...baseHeaders,'content-type':mime[fallback]+(img?'':'; charset=utf-8')}});
@@ -34,7 +35,8 @@ export default {async fetch(req,env){
  const siteIdentity=siteId&&validEmail(siteEmail)?{userId:siteId,email:siteEmail,method:'chatgpt'}:null;
  try{
   if(path.startsWith('/api/phone/'))return await phoneRoutes(req,env,u,siteIdentity);
-  const identity=await phoneIdentity(req,env)||siteIdentity;
+  if(path.startsWith('/api/email/'))return await emailRoutes(req,env,u);
+  const identity=await emailIdentity(req,env)||await phoneIdentity(req,env)||(rawCookie(req,LEGACY_OFF_COOKIE)==='1'?null:await legacyIdentity(env,siteIdentity));
   if(!identity)return json({error:'سجّل الدخول إلى الموقع أولًا.'},401);
   const {userId,email:em,method:loginMethod}=identity;
   const OWNER=email(env.WIRD_OWNER_EMAIL);if(!validEmail(OWNER))return json({error:'إعداد حساب المعلم غير مكتمل.'},503);
@@ -53,6 +55,7 @@ export default {async fetch(req,env){
    return json({role:resultRole,loginMethod,registered:owner||!!account,owner,accountKey:role==='teacher'&&!owner?userId:null,name:account?.name||'',mobile:account?.mobile||'',accountType:account?.role||'teacher'});
   }
   if(path==='/api/register'&&method==='POST'){
+   if(loginMethod!=='email'&&loginMethod!=='phone')return json({error:'تسجيل الحساب الجديد متاح بالبريد المباشر فقط.'},403);
    if(!sameOrigin(req,u,env))return json({error:'الطلب ليس من الموقع.'},403);
    if(role!=='new')return json({error:'الحساب مسجل مسبقًا.'},409);
    const b=await parse(req,4096),name=str(b?.name,100), mobile=normalizeSaudiMobile(b?.mobile),r=choices(b?.role,['teacher','center','guardian']);
