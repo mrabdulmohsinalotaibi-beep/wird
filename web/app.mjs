@@ -79,7 +79,7 @@ async function api(path,method='GET',body){
 }
 function shareForm(s){
  const a=shares[s.id],wa=a&&!pending.has(s.id)?readonlyWhatsAppURL(location.origin,s.id,period,s.guardianMobile):'',msg=pending.has(s.id)?'هناك تعديل محفوظ محليًا ولم يصل بعد إلى ورقة ولي الأمر.':a?'آخر تحديث سحابي: '+formatHijriFull(dateISO(new Date(a.updatedAt))):'هذه الورقة غير مشاركة.';
- return '<details class="card screen" id="share-box"><summary>مشاركة ورقة الطالب</summary><p class="sub">اختر بريد ولي الأمر. بعد حفظ المشاركة، أضف نفس البريد إلى مشاركة الموقع بصفة مشاهد. الرابط وحده لا يكفي.</p><p class="sub">تنتقل لهذا البريد ورقة هذا الطالب وخطته فقط، بما فيها الملاحظات الظاهرة له. استخدم بيانات تجريبية في الاختبار.</p><form id="share-form"><label>بريد ولي الأمر<input type="email" name="email" required maxlength="254" value="'+esc(a?.email)+'" autocomplete="off" dir="ltr"></label><label class="confirm-share"><input type="checkbox" name="consent" required> أوافق على حفظ هذه الورقة في السحابة للمتابعة</label><div class="actions"><button class="primary" '+(busy?'disabled':'')+'>'+ (a?'تحديث المشاركة':'تفعيل المشاركة')+'</button>'+(a?'<button type="button" data-action="revoke-share" '+(busy?'disabled':'')+'>إلغاء الوصول</button><button type="button" data-action="copy-share">نسخ رابط القراءة فقط</button>'+(wa?'<a class="wa-button" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" href="'+esc(wa)+'">إرسال رابط الورقة في واتساب</a>':''):'')+'</div></form><p class="sub">'+esc(msg)+'</p></details>';
+ return '<details class="card screen" id="share-box"><summary>مشاركة ورقة الطالب</summary><p class="sub">اختر بريد ولي الأمر. يفتح ولي الأمر الورقة بعد تسجيل الدخول بالبريد نفسه. الرابط وحده لا يكفي.</p><p class="sub">تنتقل لهذا البريد ورقة هذا الطالب وخطته فقط، بما فيها الملاحظات الظاهرة له. استخدم بيانات تجريبية في الاختبار.</p><form id="share-form"><label>بريد ولي الأمر<input type="email" name="email" required maxlength="254" value="'+esc(a?.email)+'" autocomplete="off" dir="ltr"></label><label class="confirm-share"><input type="checkbox" name="consent" required> أوافق على حفظ هذه الورقة في السحابة للمتابعة</label><div class="actions"><button class="primary" '+(busy?'disabled':'')+'>'+ (a?'تحديث المشاركة':'تفعيل المشاركة')+'</button>'+(a?'<button type="button" data-action="revoke-share" '+(busy?'disabled':'')+'>إلغاء الوصول</button><button type="button" data-action="copy-share">نسخ رابط القراءة فقط</button>'+(wa?'<a class="wa-button" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" href="'+esc(wa)+'">إرسال رابط الورقة في واتساب</a>':''):'')+'</div></form><p class="sub">'+esc(msg)+'</p></details>';
 }
 async function syncShared(s,{explicit=false,to}={}){
  const snapshot={...structuredClone(s),teacherName:state.teacherName||''};
@@ -94,7 +94,7 @@ async function syncShared(s,{explicit=false,to}={}){
    shares[snapshot.id]=await api('/api/shares/'+snapshot.id,'PUT',{sheet:reading,email:to||a?.email,revision:rev});
    holds[snapshot.id]=shares[snapshot.id].revision;remember();
    if(pending.get(snapshot.id)===reading)pending.delete(snapshot.id);
-   status=explicit?'حُفظت الورقة لهذا البريد. أضف البريد نفسه إلى مشاركة الموقع ليتمكن من الدخول.':'وصل تحديث الورقة إلى النسخة التي يراها ولي الأمر.';
+   status=explicit?'حُفظت الورقة لهذا البريد. يمكن لولي الأمر فتحها بعد الدخول بنفس البريد.':'وصل تحديث الورقة إلى النسخة التي يراها ولي الأمر.';
   }catch(e){status='حُفظت النسخة المحلية فقط: '+(e.message||'تعذرت المزامنة.');if(explicit)pending.delete(snapshot.id);}
   if(!dirty)render();else $('#status').textContent=status;
  });
@@ -122,8 +122,8 @@ async function boot(){
   }
   if(role==='guardian'){
    tab=joinId?'enrollment':'sheet';
-   await loadGuardian();
    try{await loadEnrollment();}catch(e){status=e.message;}
+   await loadGuardian();
    window.setInterval(()=>{if(tab==='sheet'&&document.visibilityState==='visible'&&!document.querySelector('#guardian-feedback:focus-within')&&!feedbackDraft)void loadGuardian();},30000);
   }
   if(requestId&&['teacher','guardian'].includes(role))await openRequest(requestId);

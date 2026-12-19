@@ -102,3 +102,9 @@ await asJson(register(center,'center'),200);
 const centerProfile=await asJson(req('/api/me',center),200);
 assert.equal(centerProfile.accountType,'center');assert.equal(centerProfile.role,'teacher');
 await asJson(req('/api/circles',center,'POST',{title:'حلقة مركزية تجريبية'}),200);
+for(const path of ['/join/'+cc.id,'/request/'+rr.id,'/read/'+rr.id]){
+ const html=await req(path).then(r=>r.text());
+ assert.match(html,/href="\/style\.css"/);
+ assert.match(html,/src="\/app\.mjs"/);
+}
+console.log('Deep-link HTML loads root-relative styles and application script.');
