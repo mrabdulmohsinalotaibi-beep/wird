@@ -82,3 +82,23 @@ export function dailyWhatsAppLink(entry){
  if(!n||!entry.record||!hijriParts(entry.day))return '';
  return 'https://wa.me/'+n+'?text='+encodeURIComponent(dailyReportText(entry));
 }
+export function reportDays(selected,weekly=false){
+ if(!hijriParts(selected))return [];
+ const t=new Date(selected+'T12:00Z');
+ if(weekly)t.setUTCDate(t.getUTCDate()-t.getUTCDay());
+ return Array.from({length:weekly?7:1},(_,i)=>new Date(+t+86400000*i).toISOString().slice(0,10));
+}
+export function periodReportText(entry){
+ if(!entry.weekly)return dailyReportText(entry);
+ const rows=entry.records.map(x=>dailyReportText({...entry,record:x,day:x.d,demo:false}).split('\n').slice(entry.teacherName?4:3).join('\n')).map((x,i)=>formatHijriFull(entry.records[i].d)+'\n'+x);
+ return [(entry.demo?'وِرد الذات | تقرير أسبوعي تجريبي لا يُرسل':'وِرد الذات | تقرير التسميع الأسبوعي'),
+  'من '+formatHijriFull(entry.days[0])+' إلى '+formatHijriFull(entry.days.at(-1)), 'الطالب: '+entry.student.name,
+  entry.teacherName?'المعلم: '+entry.teacherName:'',...rows].filter(Boolean).join('\n\n');
+}
+export function periodWhatsAppLink(entry){
+ if(entry.demo)return '';
+ if(!entry.weekly)return dailyWhatsAppLink(entry);
+ const number=normalizeSaudiMobile(entry.student?.guardianMobile);
+ if(!number||!entry.records?.length||entry.days?.length!==7)return '';
+ return 'https://wa.me/'+number+'?text='+encodeURIComponent(periodReportText(entry));
+}

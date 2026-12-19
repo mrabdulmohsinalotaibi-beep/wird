@@ -33,7 +33,7 @@ click({tab:'roster'});click({open:'t2'});assert.match(el('#view').innerHTML,/ر�
 click({action:'back'});assert.match(el('#view').innerHTML,/بيانات المعلم/);
 assert.match(el('#view').innerHTML,/رقم واتساب ولي الأمر/);
 click({tab:'register'});click({tab:'daily'});
-assert.match(el('#view').innerHTML,/مشاركة رصد اليوم/);
+assert.match(el('#view').innerHTML,/قائمة مشاركة التقارير/);
 click({action:'demo-daily'});
 assert.match(el('#view').innerHTML,/الطالب الافتراضي ٣/);
 assert.doesNotMatch(el('#view').innerHTML,/https:\/\/wa.me/);
@@ -42,6 +42,18 @@ assert.match(el('#view').innerHTML,/ورقة التسميع اليومية/);
 assert.match(el('#view').innerHTML,/وضع تجريبي|بيانات افتراضية/);
 assert.doesNotMatch(el('#view').innerHTML,/الطالب الافتراضي ٢|https:\/\/wa.me/);
 click({action:'back'});assert.match(el('#view').innerHTML,/الطالب الافتراضي ٣/);
+click({reportPeriod:'-1'});assert.match(el('#view').innerHTML,/data-report-period="-1" aria-pressed="true"/);
+click({reportPeriod:'-2'});assert.match(el('#view').innerHTML,/data-report-period="-2" aria-pressed="true"/);
+click({reportPeriod:'week'});assert.match(el('#view').innerHTML,/الأحد إلى السبت/);
+handlers.change({target:{dataset:{recipient:'demo-b'},checked:true}});
+click({action:'daily-prepare'});assert.match(el('#view').innerHTML,/دفعة التقارير الجاهزة/);
+assert.match(el('#view').innerHTML,/الطالب الافتراضي ٢/);
+assert.doesNotMatch(el('#view').innerHTML,/الطالب الافتراضي ١|الطالب الافتراضي ٣|https:\/\/wa.me/);
+click({dailyPaper:'demo-b'});assert.match(el('#view').innerHTML,/ورقة التسميع الأسبوعية/);
+click({action:'back'});assert.match(el('#view').innerHTML,/دفعة التقارير الجاهزة/);
+click({action:'back'});click({action:'daily-all'});click({action:'daily-prepare'});
+assert.match(el('#view').innerHTML,/٣ تقرير/);
+
 globalThis.fetch=async url=>Response.json(url==='/api/me'?{role:'guardian'}:url==='/api/guardian'?{sheets:[{id:'s1',name:'اختبار ولي الأمر',group:'صف تجريبي',log:[{d:new Date().toISOString().slice(0,10),memo:'تسميع تجريبي',attendance:'حاضر'}],plans:[],revision:1}]}:{responses:[]});
 await import('./web/app.mjs?guardian');await new Promise(r=>setTimeout(r,10));
 assert.match(el('#view').innerHTML,/اختبار ولي الأمر/);
