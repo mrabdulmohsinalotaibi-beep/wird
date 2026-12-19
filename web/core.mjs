@@ -60,3 +60,25 @@ const normalize=s=>String(s??'').trim().replace(/[٠-٩۰-۹]/g,c=>String('٠١�
 export const parseHijriDate=s=>{const m=/^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(normalize(s));return m?hijriDates('h'+m[1]+'-'+pad(+m[2]))[+m[3]-1]||'':'';};
 export const readHijriMonth=s=>{const m=/^(\d{4})-(\d{1,2})$/.exec(normalize(s));const k=m?'h'+m[1]+'-'+pad(+m[2]):'';return hijriDates(k).length?k:'';};
 export const shiftHijriMonth=(p,d)=>{const n=Number(p.slice(1,5))*12+Number(p.slice(6))-1+d;return 'h'+Math.floor(n/12)+'-'+pad(n%12+1);};
+export function normalizeSaudiMobile(raw){
+ const s=String(raw??'').trim().replace(/[٠-٩۰-۹]/g,c=>String('٠١٢٣٤٥٦٧٨٩'.includes(c)?c.charCodeAt(0)-1632:c.charCodeAt(0)-1776)).replace(/[\s()\-]/g,'');
+ if(/^05\d{8}$/.test(s))return '966'+s.slice(1);
+ if(/^(?:\+|00)?9665\d{8}$/.test(s))return s.replace(/^(?:\+|00)/,'');
+ return '';
+}
+export function dailyReportText({student,record,day,teacherName='',demo=false}){
+ const line=[demo?'وِرد الذات | رصد تجريبي لا يُرسل':'وِرد الذات | رصد التسميع اليومي','التاريخ: '+formatHijriFull(day),'الطالب: '+student.name];
+ if(teacherName)line.push('المعلم: '+teacherName);
+ line.push('الحضور: '+(record.attendance||'غير محدد'));
+ if(record.memo)line.push('الحفظ: '+record.memo);
+ if(record.review)line.push('المراجعة: '+record.review);
+ if(record.rating&&record.rating!=='لم يُقيَّم')line.push('التقدير: '+record.rating);
+ if(record.next)line.push('المطلوب القادم: '+record.next);
+ return line.join('\n');
+}
+export function dailyWhatsAppLink(entry){
+ if(entry.demo)return '';
+ const n=normalizeSaudiMobile(entry.student?.guardianMobile);
+ if(!n||!entry.record||!hijriParts(entry.day))return '';
+ return 'https://wa.me/'+n+'?text='+encodeURIComponent(dailyReportText(entry));
+}

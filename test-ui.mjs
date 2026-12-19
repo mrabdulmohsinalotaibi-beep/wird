@@ -31,6 +31,17 @@ click({cell:'t2:2026-12-08'});assert.match(el('#view').innerHTML,/رجوع إل�
 click({action:'back'});assert.equal(count(),2);
 click({tab:'roster'});click({open:'t2'});assert.match(el('#view').innerHTML,/رجوع إلى الطلاب والمعلم/);
 click({action:'back'});assert.match(el('#view').innerHTML,/بيانات المعلم/);
+assert.match(el('#view').innerHTML,/رقم واتساب ولي الأمر/);
+click({tab:'register'});click({tab:'daily'});
+assert.match(el('#view').innerHTML,/مشاركة رصد اليوم/);
+click({action:'demo-daily'});
+assert.match(el('#view').innerHTML,/الطالب الافتراضي ٣/);
+assert.doesNotMatch(el('#view').innerHTML,/https:\/\/wa.me/);
+click({dailyPaper:'demo-a'});
+assert.match(el('#view').innerHTML,/ورقة التسميع اليومية/);
+assert.match(el('#view').innerHTML,/وضع تجريبي|بيانات افتراضية/);
+assert.doesNotMatch(el('#view').innerHTML,/الطالب الافتراضي ٢|https:\/\/wa.me/);
+click({action:'back'});assert.match(el('#view').innerHTML,/الطالب الافتراضي ٣/);
 globalThis.fetch=async url=>Response.json(url==='/api/me'?{role:'guardian'}:url==='/api/guardian'?{sheets:[{id:'s1',name:'اختبار ولي الأمر',group:'صف تجريبي',log:[{d:new Date().toISOString().slice(0,10),memo:'تسميع تجريبي',attendance:'حاضر'}],plans:[],revision:1}]}:{responses:[]});
 await import('./web/app.mjs?guardian');await new Promise(r=>setTimeout(r,10));
 assert.match(el('#view').innerHTML,/اختبار ولي الأمر/);

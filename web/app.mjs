@@ -1,4 +1,4 @@
-import {NAMES,COUNTS,WEEK,dateISO,plan,HIJRI_MONTHS,hijriKey,hijriDates,hijriParts,formatHijriDay,formatHijriFull,showHijriDate,parseHijriDate,readHijriMonth,shiftHijriMonth} from './core.mjs';
+import {NAMES,COUNTS,WEEK,dateISO,plan,HIJRI_MONTHS,hijriKey,hijriDates,hijriParts,formatHijriDay,formatHijriFull,showHijriDate,parseHijriDate,readHijriMonth,shiftHijriMonth,normalizeSaudiMobile,dailyReportText,dailyWhatsAppLink} from './core.mjs';
 const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const date=formatHijriDay;
 const num=n=>new Intl.NumberFormat('ar-SA').format(n);
@@ -9,9 +9,9 @@ let state=structuredClone(initial);try{const p=JSON.parse(localStorage.getItem(k
 let tab='register',guardian=false,preview=null,planDraft=null,status='',role='loading', shares={}, holds={}, busy=false, selectedRemote=null;
 let period=hijriKey(today), anchor=today, mode='month', recordBack='register', feedbackStore=new Map(),feedbackLoading=new Set(), feedbackDraft=null;
 let remoteSheets=[], refreshBusy=false, pending=new Map(), publishQueue=Promise.resolve();
-let sheetBack='register',dirty=false;
-const tracked=new Set(['record','plan','share-form','student-form','teacher-form','guardian-feedback']);
-const returnLabel=()=>tab==='record'?(recordBack==='sheet'?'ورقة الطالب':'سجل الطلاب'):tab==='plans'?'ورقة الطالب':tab==='roster'?'سجل الطلاب':tab==='sheet'&&guardian&&role==='teacher'?'عرض المعلم':tab==='sheet'&&role==='teacher'?(sheetBack==='roster'?'الطلاب والمعلم':'سجل الطلاب'):'';
+let sheetBack='register',dirty=false,dailyDay=today,dailyDemo=false,dailySelected=null;
+const tracked=new Set(['record','plan','share-form','student-form','teacher-form','guardian-feedback','guardian-mobile']);
+const returnLabel=()=>tab==='record'?(recordBack==='sheet'?'ورقة الطالب':'سجل الطلاب'):tab==='plans'?'ورقة الطالب':tab==='roster'||tab==='daily'?'سجل الطلاب':tab==='daily-paper'?'مشاركة رصد اليوم':tab==='sheet'&&guardian&&role==='teacher'?'عرض المعلم':tab==='sheet'&&role==='teacher'?(sheetBack==='roster'?'الطلاب والمعلم':'سجل الطلاب'):'';
 function resetDraft(){dirty=false;feedbackDraft=null;planDraft=null;preview=null;}
 function discardAllowed(){
  if(dirty&&!window.confirm('عندك تغييرات غير محفوظة. هل تريد الرجوع بدون حفظها؟'))return false;
@@ -21,7 +21,8 @@ function goBack(){
  if(!returnLabel()||!discardAllowed())return;
  if(tab==='record')tab=recordBack;
  else if(tab==='plans')tab='sheet';
- else if(tab==='roster')tab='register';
+ else if(tab==='roster'||tab==='daily')tab='register';
+ else if(tab==='daily-paper')tab='daily';
  else if(tab==='sheet'&&role==='teacher'&&guardian){guardian=false;tab='sheet';}
  else if(tab==='sheet'&&role==='teacher')tab=sheetBack;
  status='';render();document.querySelector('#view h1')?.focus?.();void loadFeedback(true);
@@ -43,6 +44,7 @@ function shareForm(s){
 }
 async function syncShared(s,{explicit=false,to}={}){
  const snapshot={...structuredClone(s),teacherName:state.teacherName||''};
+ delete snapshot.guardianMobile;
  if(!explicit&&!holds[s.id])return;
  pending.set(s.id,snapshot);
  publishQueue=publishQueue.catch(()=>{}).then(async()=>{
@@ -117,7 +119,7 @@ function feedback(s,entries){
 }
 function register(){
  const dates=dayRange(mode,anchor,period);
- return '<div class="hero screen"><div class="row"><div><h1>سجل التسميع</h1><p class="sub">جميع الطلاب في جدول واحد. اضغط خلية للرصد أو اسم الطالب لفتح ورقته.</p></div><button data-tab="roster">الطلاب والمعلم</button></div></div>'+
+ return '<div class="hero screen"><div class="row"><div><h1>سجل التسميع</h1><p class="sub">جميع الطلاب في جدول واحد. اضغط خلية للرصد أو اسم الطالب لفتح ورقته.</p></div><div class="actions"><button data-tab="daily">مشاركة رصد اليوم</button><button data-tab="roster">الطلاب والمعلم</button></div></div></div>'+
  '<div class="row screen controls"><div class="period-select" aria-label="مدة عرض السجل">'+[['day','يومي'],['week','أسبوعي'],['month','شهري']].map(([m,l])=>'<button data-mode="'+m+'" aria-pressed="'+(mode===m)+'">'+l+'</button>').join('')+'</div>'+
  (mode==='month'?monthChooser():hInput('anchor',anchor,'التاريخ الهجري'))+'</div>'+
  '<div class="register-scroll" tabindex="0" aria-label="جدول الطلاب قابل للتمرير"><table class="register"><thead><tr><th scope="col">الطالب</th>'+dates.map(d=>'<th scope="col">'+esc(date(d))+'</th>').join('')+'</tr></thead><tbody>'+
@@ -169,7 +171,28 @@ function plans(s){
  (s.plans.length?s.plans.map(p=>'<div class="card"><div class="row"><h2>'+esc(p.title)+'</h2><span class="chip">'+marks[p.kind]+'</span></div>'+
  p.rows.map((r,i)=>{const l=s.log.find(x=>x.d===r.date),late=r.date<today&&!l||l&&l.outcome!=='اكتمل',label=l?.outcome==='اكتمل'?'تم':late?'يحتاج متابعة':'مجدول';return '<div class="line"><div class="row"><b>'+esc(date(r.date))+'</b><span class="chip">'+label+'</span></div><p>'+esc(rowText(r))+'</p>'+(!guardian&&late?'<div class="row">'+hInput('move-'+p.id+'-'+i,'','تاريخ النقل (هجري)')+'<button data-move="'+p.id+':'+i+'">ترحيل الموعد</button></div>':'')+(r.moved?'<small>مُرحّل من '+esc(date(r.moved))+'</small>':'')+'</div>';}).join('')+'</div>').join(''):'<p class="empty">ما فيه خطة معتمدة لهذا الطالب.</p>');
 }
-function roster(){return '<h1>طلاب الحلقة</h1><form class="card" id="teacher-form"><h2>بيانات المعلم</h2><label>اسم المعلم<input name="teacherName" maxlength="110" value="'+esc(state.teacherName)+'" required></label><p class="sub">يظهر الاسم أعلى ورقة الطالب وعند الطباعة، وفي الورقة التي تُشارك مع ولي الأمر.</p><div class="actions"><button class="primary">حفظ اسم المعلم</button></div></form><p class="sub">بيانات افتراضية للتجربة فقط.</p><div class="card">'+state.students.map(s=>'<div class="line row"><div><b>'+esc(s.name)+'</b><div class="sub">'+esc(s.group)+'</div></div><button data-open="'+esc(s.id)+'">فتح الورقة</button></div>').join('')+'</div><form class="card" id="student-form"><h2>إضافة طالب تجريبي</h2><div class="grid">'+field('اسم افتراضي','name')+field('صف أو حلقة','group')+'</div><div class="actions"><button class="primary">إضافة</button></div></form>';}
+const DEMO_REPORTS=[
+ {student:{id:'demo-a',name:'الطالب الافتراضي ١',sample:'٠٥× ××× ٠٠٠١'},record:{attendance:'حاضر',memo:'سورة النبأ، ١ إلى ١٠',review:'سورة الإخلاص',rating:'متقن',next:'سورة النبأ، ١١ إلى ١٦'}},
+ {student:{id:'demo-b',name:'الطالب الافتراضي ٢',sample:'٠٥× ××× ٠٠٠٢'},record:{attendance:'حاضر',memo:'سورة الفلق كاملة',review:'سورة الناس',rating:'يحتاج مراجعة',next:'مراجعة سورة الفلق'}},
+ {student:{id:'demo-c',name:'الطالب الافتراضي ٣',sample:'٠٥× ××× ٠٠٠٣'},record:{attendance:'غائب بعذر',next:'إكمال التسميع في الحصة القادمة'}}
+];
+const dayEntries=()=>dailyDemo?DEMO_REPORTS.map(x=>({...x,day:dailyDay,demo:true,teacherName:'المعلم التجريبي'})):state.students.flatMap(student=>{const record=student.log.find(r=>r.d===dailyDay);return record?[{student,record,day:dailyDay,teacherName:state.teacherName||''}]:[];});
+function dailyList(){
+ const entries=dayEntries();
+ const rows=entries.map(e=>{
+  const wa=dailyWhatsAppLink(e),num=normalizeSaudiMobile(e.student.guardianMobile);
+  return '<article class="line"><div class="row"><div><b>'+esc(e.student.name)+'</b><p class="sub">'+esc(e.record.attendance)+' · '+(e.demo?'رقم وهمي '+esc(e.student.sample):num?'رقم ولي الأمر ينتهي بـ '+esc(num.slice(-4)):'لا يوجد رقم مسجل')+'</p></div><span class="chip">'+esc(e.record.rating||e.record.attendance)+'</span></div><div class="actions"><button data-daily-paper="'+e.student.id+'">'+(e.demo?'معاينة الرسالة والورقة':'عرض الورقة اليومية')+'</button>'+(wa?'<a class="wa-button" href="'+esc(wa)+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">فتح واتساب</a>':'')+'</div></article>';
+ }).join('');
+ return '<div class="hero"><h1>مشاركة رصد اليوم</h1><p class="sub">تقرير مستقل لكل طالب. واتساب يفتح الرسالة جاهزة، والمعلم يراجعها ويضغط إرسال.</p></div><div class="row controls">'+hInput('daily-day',dailyDay,'تاريخ الرصد الهجري')+'<button data-action="demo-daily">'+(dailyDemo?'الرجوع إلى الرصد الفعلي':'تجربة ببيانات افتراضية')+'</button></div>'+
+ (dailyDemo?'<p class="notice">وضع تجريبي: الأرقام مقنّعة وغير قابلة للاتصال. لا يُفتح واتساب ولا تتغيّر سجلات الطلاب.</p>':'<p class="sub">سجّل الرقم من «الطلاب والمعلم». يظل الرقم في هذا المتصفح ولا يظهر لولي الأمر أو في نسخته السحابية.</p>')+
+ (entries.length?'<section class="card" aria-label="التقارير اليومية"><h2>تقارير جاهزة للمراجعة: '+num(entries.length)+'</h2>'+rows+'</section>':'<p class="empty">لا يوجد رصد في هذا اليوم. اختر يومًا آخر أو افتح التجربة.</p>');
+}
+function dailyPaper(){
+ const e=dayEntries().find(x=>x.student.id===dailySelected);if(!e)return dailyList();const wa=dailyWhatsAppLink(e);
+ return '<div class="row actions screen"><button data-action="print">طباعة أو حفظ PDF</button>'+(wa?'<a class="wa-button" href="'+esc(wa)+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">فتح واتساب</a>':'')+'</div><article class="paper daily-paper"><div class="paper-head"><div class="sub">وِرد الذات</div><h1>ورقة التسميع اليومية</h1><p>'+esc(formatHijriFull(e.day))+'</p></div><div class="daily-text">'+esc(dailyReportText(e).split('\n').slice(2).join('\n'))+'</div>'+(e.demo?'<p class="notice">بيانات افتراضية للمعاينة فقط</p>':'')+'</article><details class="screen card"><summary>نص الرسالة كما سيظهر في واتساب</summary><p class="daily-text">'+esc(dailyReportText(e))+'</p></details>';
+}
+const mobileEditor=(s)=>'<details class="mobile-editor"><summary>رقم واتساب ولي الأمر</summary><form id="guardian-mobile" data-student="'+esc(s.id)+'"><label>رقم الجوال السعودي<input type="tel" name="mobile" dir="ltr" maxlength="22" value="'+esc(s.guardianMobile||'')+'" placeholder="05XXXXXXXX"></label><p class="sub">اتركه فارغًا لإزالة الرقم. تحقق من أن الرقم لولي الأمر قبل الحفظ.</p><button class="primary">حفظ الرقم على الجهاز</button></form></details>';
+function roster(){return '<h1>طلاب الحلقة</h1><form class="card" id="teacher-form"><h2>بيانات المعلم</h2><label>اسم المعلم<input name="teacherName" maxlength="110" value="'+esc(state.teacherName)+'" required></label><p class="sub">يظهر الاسم أعلى ورقة الطالب وعند الطباعة، وفي الورقة التي تُشارك مع ولي الأمر.</p><div class="actions"><button class="primary">حفظ اسم المعلم</button></div></form><p class="sub">بيانات افتراضية للتجربة فقط.</p><div class="card">'+state.students.map(s=>'<div class="line row"><div><b>'+esc(s.name)+'</b><div class="sub">'+esc(s.group)+'</div></div><button data-open="'+esc(s.id)+'">فتح الورقة</button>'+mobileEditor(s)+'</div>').join('')+'</div><form class="card" id="student-form"><h2>إضافة طالب تجريبي</h2><div class="grid">'+field('اسم افتراضي','name')+field('صف أو حلقة','group')+'</div><div class="actions"><button class="primary">إضافة</button></div></form>';}
 function render(){
  const view=$('#view'),nav=$('#nav'),previous=$('#share-box')?.open;
  if(role==='loading'||role==='blocked'){nav.innerHTML='';view.innerHTML='<p class="empty">'+(role==='loading'?'جارٍ التحقق من الوصول…':'يلزم الدخول بالحساب الذي دُعي إلى الموقع.')+'</p>';$('#status').textContent=status;return}
@@ -183,14 +206,14 @@ function render(){
  const s=student(),tabs=guardian?[['sheet','ورقة الطالب']]:[['register','سجل الطلاب'],['sheet','ورقة الطالب']];
  $('#nav').innerHTML=tabs.map(([id,n])=>'<button data-tab="'+id+'" '+(tab===id?'aria-current="page"':'')+'>'+n+'</button>').join('');
  $('#view').innerHTML=backBar()+(!guardian&&tab==='sheet'?'<div class="row">'+pick()+'<button data-action="guardian">معاينة ولي الأمر</button></div>':guardian?'<div class="screen"><p class="muted">محاكاة لعرض ولي الأمر لهذا الطالب فقط.</p></div>':'')+
- (tab==='register'&&!guardian?register():tab==='record'&&!guardian?record(s):tab==='plans'?plans(s):tab==='roster'&&!guardian?roster():sheet(s)+(!guardian?shareForm(s):''));
+ (tab==='daily'&&!guardian?dailyList():tab==='daily-paper'&&!guardian?dailyPaper():tab==='register'&&!guardian?register():tab==='record'&&!guardian?record(s):tab==='plans'?plans(s):tab==='roster'&&!guardian?roster():sheet(s)+(!guardian?shareForm(s):''));
  if(previous&&$('#share-box'))$('#share-box').open=true;
  $('#status').textContent=status;
  if(preview&&tab==='plans'&&!guardian)document.querySelector('[data-action="accept-plan"]')?.closest('article')?.scrollIntoView({block:'nearest'});
 }
 function error(e){status=e.message;$('#status').textContent=status;}
 document.addEventListener('click',e=>{
- const b=e.target.closest('button');if(!b||(!b.dataset.tab&&!b.dataset.action&&!b.dataset.edit&&!b.dataset.open&&!b.dataset.move&&!b.dataset.remove&&!b.dataset.cell&&!b.dataset.mode&&!b.dataset.month))return;
+ const b=e.target.closest('button');if(!b||(!b.dataset.tab&&!b.dataset.action&&!b.dataset.edit&&!b.dataset.open&&!b.dataset.move&&!b.dataset.remove&&!b.dataset.cell&&!b.dataset.mode&&!b.dataset.month&&!b.dataset.dailyPaper))return;
  const {action,edit,open,move,remove}=b.dataset;
  status='';
  if(action==='back'){goBack();return;}
@@ -206,7 +229,9 @@ document.addEventListener('click',e=>{
   busy=true;render();publishQueue.catch(()=>{}).then(async()=>{try{await api('/api/shares/'+sid,'DELETE',{revision:shares[sid]?.revision});delete shares[sid];delete holds[sid];pending.delete(sid);remember();status='أُلغي وصول ولي الأمر؛ لم تتغير بيانات المعلم المحلية.';}catch(e){status=e.message;}finally{busy=false;render();}});return;
  }
  if(b.dataset.month){if(dirty&&!discardAllowed())return;const k=shiftHijriMonth(period,Number(b.dataset.month));if(!hijriDates(k).length){error(new Error('الشهر خارج النطاق المدعوم.'));return;}period=k;feedbackDraft=null;render();void loadFeedback(true);return;}
- if(b.dataset.mode){mode=b.dataset.mode;if(hijriKey(anchor)!==period)anchor=hijriDates(period)[0];}else if(b.dataset.cell){const [id,d]=b.dataset.cell.split(':');state.selected=id;recordDay=d;recordBack='register';tab='record';}else if(edit){recordDay=edit;recordBack='sheet';tab='record';}
+ if(b.dataset.dailyPaper){dailySelected=b.dataset.dailyPaper;tab='daily-paper';}
+ else if(action==='demo-daily'){dailyDemo=!dailyDemo;}
+ else if(b.dataset.mode){mode=b.dataset.mode;if(hijriKey(anchor)!==period)anchor=hijriDates(period)[0];}else if(b.dataset.cell){const [id,d]=b.dataset.cell.split(':');state.selected=id;recordDay=d;recordBack='register';tab='record';}else if(edit){recordDay=edit;recordBack='sheet';tab='record';}
  else if(open){if(!discardAllowed())return;sheetBack=tab==='roster'?'roster':'register';state.selected=open;tab='sheet';preview=null;planDraft=null;commit('');void loadFeedback(true);}
  else if(action==='range'||action==='whole'||remove){planDraft=readPlan($('#plan'));preview=null;if(action==='range')planDraft.more.push({s:78,from:1,to:46});else if(action==='whole'){const at=[...$('#plan').querySelectorAll('.range')].indexOf(b.closest('.range'));const r=at===0?planDraft.range:planDraft.more[at-1];r.from=1;r.to=COUNTS[r.s]}else planDraft.more.splice(+remove-1,1);}
  else if(action==='cancel-plan')preview=null;
@@ -214,7 +239,7 @@ document.addEventListener('click',e=>{
  else if(move){const [id,i]=move.split(':'), p=student().plans.find(x=>x.id===id), r=p?.rows[+i], val=parseHijriDate(document.getElementById('move-'+id+'-'+i)?.value);if(!r||!val||val<today||val===r.date){error(new Error('اختر موعدًا جديدًا يبدأ من اليوم أو بعده.'));return;}r.moved=r.moved||r.date;r.date=val;p.rows.sort((a,b)=>a.date.localeCompare(b.date));commit('تم ترحيل الموعد، ولم يُغيّر السجل السابق.');void syncShared(student());}
  render();
 });
-document.addEventListener('change',e=>{const t=e.target;if(t.id==='h-month'||t.id==='h-year'){if(dirty&&!discardAllowed()){t.value=t.id==='h-month'?String(Number(period.slice(6))):period.slice(1,5);return;}const k=readHijriMonth($('#h-year').value+'-'+$('#h-month').value);if(!k){error(new Error('اختر شهرًا هجريًا صالحًا.'));return;}period=k;feedbackDraft=null;render();void loadFeedback(true);return;}if(t.id==='anchor'&&t.value){const iso=parseHijriDate(t.value);if(!iso){error(new Error('أدخل تاريخًا هجريًا صحيحًا بصيغة سنة-شهر-يوم.'));return;}anchor=iso;period=hijriKey(anchor);render();return;}if(role==='guardian'&&t.id==='remote-student'){if(!discardAllowed()){t.value=selectedRemote;return;}selectedRemote=t.value;feedbackDraft=null;tab='sheet';render();void loadFeedback(true);return;}if(guardian||role!=='teacher')return;if(t.id==='student'){if(!discardAllowed()){t.value=student().id;return;}state.selected=t.value;preview=null;planDraft=null;commit('');render();void loadFeedback(true);}else if(t.form?.id==='record'&&t.name==='d'&&t.value){if(dirty&&!discardAllowed()){t.value=showHijriDate(recordDay);return;}const iso=parseHijriDate(t.value);if(!iso){error(new Error('تاريخ الرصد الهجري غير صحيح.'));return;}recordDay=iso;render();}else if(t.form?.id==='plan'&&(t.name==='kind'||t.name==='s')){planDraft=readPlan(t.form);if(t.name==='s'){const at=[...t.form.querySelectorAll('select[name="s"]')].indexOf(t),r=at===0?planDraft.range:planDraft.more[at-1];r.from=1;r.to=COUNTS[r.s]}preview=null;render();}});
+document.addEventListener('change',e=>{const t=e.target;if(t.id==='daily-day'&&role==='teacher'&&!guardian){const iso=parseHijriDate(t.value);if(!iso){error(new Error('أدخل تاريخًا هجريًا صحيحًا.'));return;}dailyDay=iso;render();return;}if(t.id==='h-month'||t.id==='h-year'){if(dirty&&!discardAllowed()){t.value=t.id==='h-month'?String(Number(period.slice(6))):period.slice(1,5);return;}const k=readHijriMonth($('#h-year').value+'-'+$('#h-month').value);if(!k){error(new Error('اختر شهرًا هجريًا صالحًا.'));return;}period=k;feedbackDraft=null;render();void loadFeedback(true);return;}if(t.id==='anchor'&&t.value){const iso=parseHijriDate(t.value);if(!iso){error(new Error('أدخل تاريخًا هجريًا صحيحًا بصيغة سنة-شهر-يوم.'));return;}anchor=iso;period=hijriKey(anchor);render();return;}if(role==='guardian'&&t.id==='remote-student'){if(!discardAllowed()){t.value=selectedRemote;return;}selectedRemote=t.value;feedbackDraft=null;tab='sheet';render();void loadFeedback(true);return;}if(guardian||role!=='teacher')return;if(t.id==='student'){if(!discardAllowed()){t.value=student().id;return;}state.selected=t.value;preview=null;planDraft=null;commit('');render();void loadFeedback(true);}else if(t.form?.id==='record'&&t.name==='d'&&t.value){if(dirty&&!discardAllowed()){t.value=showHijriDate(recordDay);return;}const iso=parseHijriDate(t.value);if(!iso){error(new Error('تاريخ الرصد الهجري غير صحيح.'));return;}recordDay=iso;render();}else if(t.form?.id==='plan'&&(t.name==='kind'||t.name==='s')){planDraft=readPlan(t.form);if(t.name==='s'){const at=[...t.form.querySelectorAll('select[name="s"]')].indexOf(t),r=at===0?planDraft.range:planDraft.more[at-1];r.from=1;r.to=COUNTS[r.s]}preview=null;render();}});
 document.addEventListener('input',e=>{if(tracked.has(e.target.form?.id)&&!(e.target.form?.id==='record'&&e.target.name==='d'))dirty=true;if(e.target.form?.id==='guardian-feedback'){const d=new FormData(e.target.form);feedbackDraft={signer:d.get('signer'),note:d.get('note'),ack:d.has('ack')};}if(e.target.form?.id==='plan'&&preview){preview=null;document.querySelector('[data-action="accept-plan"]')?.closest('article')?.remove();}});
 document.addEventListener('submit',e=>{
  e.preventDefault();
@@ -241,6 +266,12 @@ document.addEventListener('submit',e=>{
  }else if(f.id==='teacher-form'){
   state.teacherName=String(d.get('teacherName')||'').trim().slice(0,110);if(!state.teacherName)throw Error('اكتب اسم المعلم.');
   dirty=false;commit('تم حفظ اسم المعلم.');for(const s of state.students)if(holds[s.id])void syncShared(s);
+ }else if(f.id==='guardian-mobile'){
+  const target=state.students.find(x=>x.id===f.dataset.student),raw=String(d.get('mobile')||'').trim();
+  if(!target)throw Error('لم يتم العثور على الطالب.');
+  const mobile=normalizeSaudiMobile(raw);if(raw&&!mobile)throw Error('اكتب رقم جوال سعودي صحيحًا مثل 05XXXXXXXX.');
+  if(mobile)target.guardianMobile=mobile;else delete target.guardianMobile;
+  dirty=false;commit(mobile?'حُفظ رقم ولي الأمر على هذا الجهاز.':'أُزيل الرقم من هذا الجهاز.');
  }else if(f.id==='student-form'){const name=String(d.get('name')).trim(),group=String(d.get('group')).trim();if(!name||!group)throw Error('اكتب الاسم الافتراضي والصف.');if(state.students.some(s=>s.name===name&&s.group===group))throw Error('هذا الطالب موجود بالفعل.');state.students.push({id:crypto.randomUUID(),name,group,log:[],plans:[]});dirty=false;commit('أضيف الطالب.');}
  render();
  }catch(e){error(e);}
