@@ -30,11 +30,15 @@ export default {async fetch(req,env){
   const img=fallback==='/logo.png',body=method==='HEAD'?null:img?Uint8Array.from(atob(assets[fallback]),c=>c.charCodeAt(0)):assets[fallback];
   return new Response(body,{headers:{...baseHeaders,'content-type':mime[fallback]+(img?'':'; charset=utf-8')}});
  }
- const userId=req.headers.get('oai-authenticated-user-id');const em=email(req.headers.get('oai-authenticated-user-email')); 
- if(!userId||!validEmail(em))return json({error:'سجّل الدخول إلى الموقع أولًا.'},401);
- const OWNER=email(env.WIRD_OWNER_EMAIL);if(!validEmail(OWNER))return json({error:'إعداد حساب المعلم غير مكتمل.'},503);
- const owner=em===OWNER;
+ const siteId=req.headers.get('oai-authenticated-user-id');const siteEmail=email(req.headers.get('oai-authenticated-user-email'));
+ const siteIdentity=siteId&&validEmail(siteEmail)?{userId:siteId,email:siteEmail,method:'chatgpt'}:null;
  try{
+  if(path.startsWith('/api/phone/'))return await phoneRoutes(req,env,u,siteIdentity);
+  const identity=await phoneIdentity(req,env)||siteIdentity;
+  if(!identity)return json({error:'سجّل الدخول إلى الموقع أولًا.'},401);
+  const {userId,email:em,method:loginMethod}=identity;
+  const OWNER=email(env.WIRD_OWNER_EMAIL);if(!validEmail(OWNER))return json({error:'إعداد حساب المعلم غير مكتمل.'},503);
+  const owner=em===OWNER;
   const account=owner?null:await env.DB.prepare('SELECT role,name FROM wird_accounts WHERE user_id=?').bind(userId).first();
   const role=owner?'teacher':account?.role==='center'?'teacher':account?.role||'new';
   const now=()=>new Date().toISOString();
@@ -46,7 +50,7 @@ export default {async fetch(req,env){
   if(method==='GET'&&path==='/api/me'){
    let resultRole=role;
    if(role==='new'&&await env.DB.prepare('SELECT 1 FROM guardian_sheets WHERE guardian_email=? LIMIT 1').bind(em).first())resultRole='guardian';
-   return json({role:resultRole,registered:owner||!!account,owner,accountKey:role==='teacher'&&!owner?userId:null,name:account?.name||'',accountType:account?.role||'teacher'});
+   return json({role:resultRole,loginMethod,registered:owner||!!account,owner,accountKey:role==='teacher'&&!owner?userId:null,name:account?.name||'',accountType:account?.role||'teacher'});
   }
   if(path==='/api/register'&&method==='POST'){
    if(!sameOrigin(req,u,env))return json({error:'الطلب ليس من الموقع.'},403);
