@@ -1,7 +1,7 @@
 const AUTH_COOKIE='__Host-wird_session';
 const SESSION_SECONDS=7*24*3600;
 const clockSeconds=()=>Math.floor(Date.now()/1000);
-const cfgOn=e=>e.WIRD_VERIFY_WHATSAPP_READY==='true'&&/^AC[0-9a-f]{32}$/i.test(e.WIRD_VERIFY_ACCOUNT_SID||'')&&/^VA[0-9a-f]{32}$/i.test(e.WIRD_VERIFY_SERVICE_SID||'')&&/^[A-Za-z0-9]{24,128}$/.test(e.WIRD_VERIFY_AUTH_TOKEN||'');
+const cfgOn=e=>e.WIRD_LOGIN_METHOD==='mobile'&&e.WIRD_VERIFY_WHATSAPP_READY==='true'&&/^AC[0-9a-f]{32}$/i.test(e.WIRD_VERIFY_ACCOUNT_SID||'')&&/^VA[0-9a-f]{32}$/i.test(e.WIRD_VERIFY_SERVICE_SID||'')&&/^[A-Za-z0-9]{24,128}$/.test(e.WIRD_VERIFY_AUTH_TOKEN||'');
 const hex=bytes=>Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
 const hash=v=>crypto.subtle.digest('SHA-256',new TextEncoder().encode(v)).then(hex);
 const secret=()=>hex(crypto.getRandomValues(new Uint8Array(32)));

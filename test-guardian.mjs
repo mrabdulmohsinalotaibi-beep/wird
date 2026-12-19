@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import worker from './dist/server/index.js';
-const db=new DatabaseSync(':memory:');db.exec(readFileSync('drizzle/0000_guardian_sheets.sql','utf8'));db.exec(readFileSync('drizzle/0001_guardian_responses.sql','utf8'));db.exec(readFileSync('drizzle/0002_enrollment.sql','utf8'));
+const db=new DatabaseSync(':memory:');db.exec(readFileSync('drizzle/0000_guardian_sheets.sql','utf8'));db.exec(readFileSync('drizzle/0001_guardian_responses.sql','utf8'));db.exec(readFileSync('drizzle/0002_enrollment.sql','utf8'));db.exec(readFileSync('drizzle/0004_contact_profiles.sql','utf8'));
 const DB={batch:async statements=>{db.exec('BEGIN');try{const results=[];for(const q of statements)results.push(await q.run());db.exec('COMMIT');return results;}catch(e){db.exec('ROLLBACK');throw e;}},prepare(sql){return {bind(...a){const c=db.prepare(sql);return {all:async()=>({results:c.all(...a)}),first:async()=>c.get(...a),run:async()=>({meta:c.run(...a)})}}}}};
 const owner='teacher@example.test',parent='guardian-a@example.test',other='guardian-b@example.test',site='https://wird.example.test';
 function req(path,em=null,method='GET',payload,origin=site){return worker.fetch(new Request(site+path,{method,headers:{...(em?{'oai-authenticated-user-id':'test:'+em,'oai-authenticated-user-email':em}:{}),...(payload?{'content-type':'application/json',origin}:{})},body:payload?JSON.stringify(payload):undefined}),{DB,WIRD_OWNER_EMAIL:owner,WIRD_SITE_ORIGIN:site});}
@@ -62,7 +62,7 @@ assert.match(brand,/<img class="brand-logo" src="\/logo\.png"/);
 assert.doesNotMatch(brand,/<strong>وِرد الذات<\/strong>/);
 console.log('Original PNG served byte-for-byte; branding uses the image.');
 const teacherA='teacher-a@example.test',teacherB='teacher-b@example.test',guardianA='parent-a@example.test',guardianB='parent-b@example.test';
-const register=(email,role)=>req('/api/register',email,'POST',{role,name:'مستخدم تجريبي'});
+const register=(email,role)=>req('/api/register',email,'POST',{role,name:'مستخدم تجريبي',mobile:'0500000001'});
 const asJson=async (p,status)=>{const r=await p,data=await r.json();assert.equal(r.status,status,JSON.stringify(data));return data;};
 await asJson(register(teacherA,'teacher'),200);
 await asJson(register(teacherB,'teacher'),200);
@@ -74,9 +74,9 @@ const cc=await asJson(req('/api/circles',teacherA,'POST',{title:'حلقة ١'}),
 const cc2=await asJson(req('/api/circles',teacherB,'POST',{title:'حلقة ٢'}),200);
 assert.equal((await asJson(req('/api/join/'+cc.id,guardianA),200)).title,'حلقة ١');
 await asJson(req('/api/enrollment',teacherB,'POST',{circle:cc.id,student:'طالب مجهول'}),403);
-const rr=await asJson(req('/api/enrollment',guardianA,'POST',{circle:cc.id,student:'طالب اختبار ١'}),201);
-const rr2=await asJson(req('/api/enrollment',guardianB,'POST',{circle:cc2.id,student:'طالب اختبار ٢'}),201);
-assert.equal((await asJson(req('/api/enrollment',guardianA,'POST',{circle:cc.id,student:'طالب اختبار ١'}),200)).id,rr.id);
+const rr=await asJson(req('/api/enrollment',guardianA,'POST',{circle:cc.id,student:'طالب اختبار ١',guardianMobile:'0500000011'}),201);
+const rr2=await asJson(req('/api/enrollment',guardianB,'POST',{circle:cc2.id,student:'طالب اختبار ٢',guardianMobile:'0500000022'}),201);
+assert.equal((await asJson(req('/api/enrollment',guardianA,'POST',{circle:cc.id,student:'طالب اختبار ١',guardianMobile:'0500000011'}),200)).id,rr.id);
 await asJson(req('/api/enrollment/'+rr.id,teacherB),404);
 await asJson(req('/api/enrollment/'+rr.id,guardianB),404);
 await asJson(req('/api/enrollment/'+rr.id,guardianA,'POST',{decision:'accepted'}),403);
@@ -108,3 +108,14 @@ for(const path of ['/join/'+cc.id,'/request/'+rr.id,'/read/'+rr.id]){
  assert.match(html,/src="\/app\.mjs"/);
 }
 console.log('Deep-link HTML loads root-relative styles and application script.');
+
+await asJson(req('/api/register','missing@example.test','POST',{role:'teacher',name:'مستخدم تجريبي'}),400);
+await asJson(req('/api/enrollment',guardianA,'POST',{circle:cc.id,student:'بدون جوال'}),400);
+assert.equal((await asJson(req('/api/me',teacherA),200)).mobile,'966500000001');
+await asJson(req('/api/profile/contact',teacherA,'POST',{mobile:'0500000055'}),200);
+assert.equal((await asJson(req('/api/me',teacherA),200)).mobile,'966500000055');
+assert.equal((await asJson(req('/api/enrollment',teacherA),200)).requests[0].guardianMobile,'966500000011');
+assert.equal((await asJson(req('/api/enrollment',guardianA),200)).requests[0].guardianMobile,undefined);
+assert.equal((await asJson(req('/api/read/'+rr.id,guardianA),200)).sheet.guardianMobile,undefined);
+assert.equal((await asJson(req('/api/enrollment',teacherB),200)).requests.some(r=>r.guardianMobile==='966500000011'),false);
+console.log('Required mobiles, authenticated contact editing, and teacher-only student contact isolation passed.');

@@ -17,7 +17,7 @@ const readId=/^\/read\/([a-zA-Z0-9-]{1,50})$/.exec(location.pathname)?.[1];
 const wantedMonth=readId?new URLSearchParams(location.search).get('month'):null;if(hijriDates(wantedMonth).length)period=wantedMonth;
 let remoteSheets=[], refreshBusy=false, pending=new Map(), publishQueue=Promise.resolve();
 let sheetBack='register',dailyPaperBack='daily',dirty=false,dailyDay=today,dailyDemo=false,dailySelected=null,dailyWeekly=false,dailyChecked=new Set(),dailyQueue=[];
-const tracked=new Set(['record','plan','share-form','student-form','teacher-form','guardian-feedback','guardian-mobile']);
+const tracked=new Set(['record','plan','share-form','student-form','teacher-form','guardian-feedback','guardian-mobile','contact-profile']);
 const returnLabel=()=>tab==='phone-link'?'الحلقات والطلبات':tab==='request'?'الطلبات والحلقات':tab==='enrollment'?enrollmentReturn():tab==='record'?(recordBack==='sheet'?'ورقة الطالب':'سجل الطلاب'):tab==='plans'?'ورقة الطالب':tab==='roster'||tab==='daily'?'سجل الطلاب':tab==='daily-dispatch'?'قائمة التقارير':tab==='daily-paper'?(dailyPaperBack==='daily-dispatch'?'دفعة التقارير':'قائمة التقارير'):tab==='sheet'&&guardian&&role==='teacher'?'عرض المعلم':tab==='sheet'&&role==='teacher'?(sheetBack==='roster'?'الطلاب والمعلم':'سجل الطلاب'):'';
 function resetDraft(){dirty=false;feedbackDraft=null;planDraft=null;preview=null;}
 function discardAllowed(){
@@ -55,8 +55,11 @@ async function loadEnrollment(){
  if(role==='teacher'){
   let changed=false;
   for(const req of enrollment.requests){
-   if(req.status!=='accepted'||state.students.some(s=>s.id===req.id))continue;
+   if(req.status!=='accepted')continue;
+   const old=state.students.find(s=>s.id===req.id), mobile=normalizeSaudiMobile(req.guardianMobile);
+   if(old){if(mobile&&old.enrollmentMobile!==mobile){if(!old.guardianMobile||old.guardianMobile===old.enrollmentMobile)old.guardianMobile=mobile;old.enrollmentMobile=mobile;changed=true;}continue;}
    const s=req.sheet||{id:req.id,name:req.student,group:req.circle,log:[],plans:[]};
+   if(mobile){s.guardianMobile=mobile;s.enrollmentMobile=mobile;}
    state.students.push(s);if(req.revision)holds[s.id]=req.revision;changed=true;
   }
   if(changed){state.selected=state.selected||state.students[0]?.id;remember();try{localStorage.setItem(key,JSON.stringify(state));}catch{}}
@@ -84,7 +87,7 @@ function shareForm(s){
 }
 async function syncShared(s,{explicit=false,to}={}){
  const snapshot={...structuredClone(s),teacherName:state.teacherName||''};
- delete snapshot.guardianMobile;
+ delete snapshot.guardianMobile;delete snapshot.enrollmentMobile;
  if(!explicit&&!holds[s.id])return;
  pending.set(s.id,snapshot);
  publishQueue=publishQueue.catch(()=>{}).then(async()=>{
@@ -265,8 +268,8 @@ function dailyPaper(){
  const e=dayEntries().find(x=>x.student.id===dailySelected);if(!e)return dailyList();const wa=linkForReport(e), body=periodReportText(e);
  return '<div class="row actions screen"><button data-action="print">طباعة أو حفظ PDF</button>'+(wa?'<a class="wa-button" href="'+esc(wa)+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">فتح واتساب</a>':'')+'</div><article class="paper daily-paper"><div class="paper-head"><div class="paper-mark"><img src="/logo.png" width="1254" height="1254" alt="وِرد الذات"></div><h1>'+(e.weekly?'ورقة التسميع الأسبوعية':'ورقة التسميع اليومية')+'</h1><p>'+esc(rangeLabel())+'</p></div><div class="daily-text">'+esc(e.weekly?body.split('\n\n').slice(2).join('\n\n'):body.split('\n').slice(2).join('\n'))+'</div>'+(e.demo?'<p class="notice">بيانات افتراضية للمعاينة فقط</p>':'')+'</article><details class="screen card"><summary>معاينة محتوى التقرير داخل الموقع</summary><p class="daily-text">'+esc(body)+'</p></details>';
 }
-const mobileEditor=(s)=>'<details class="mobile-editor"><summary>رقم واتساب ولي الأمر</summary><form id="guardian-mobile" data-student="'+esc(s.id)+'"><label>رقم الجوال السعودي<input type="tel" name="mobile" dir="ltr" maxlength="22" value="'+esc(s.guardianMobile||'')+'" placeholder="05XXXXXXXX"></label><p class="sub">اتركه فارغًا لإزالة الرقم. تحقق من أن الرقم لولي الأمر قبل الحفظ.</p><button class="primary">حفظ الرقم على الجهاز</button></form></details>';
-function roster(){return '<h1>طلاب الحلقة</h1><form class="card" id="teacher-form"><h2>بيانات المعلم</h2><label>اسم المعلم<input name="teacherName" maxlength="110" value="'+esc(state.teacherName)+'" required></label><p class="sub">يظهر الاسم أعلى ورقة الطالب وعند الطباعة، وفي الورقة التي تُشارك مع ولي الأمر.</p><div class="actions"><button class="primary">حفظ اسم المعلم</button></div></form><p class="sub">بيانات افتراضية للتجربة فقط.</p><div class="card">'+state.students.map(s=>'<div class="line row"><div><b>'+esc(s.name)+'</b><div class="sub">'+esc(s.group)+'</div></div><button data-open="'+esc(s.id)+'">فتح الورقة</button>'+mobileEditor(s)+'</div>').join('')+'</div>'+(identity?.owner?'<form class="card" id="student-form"><h2>إضافة طالب تجريبي</h2><div class="grid">'+field('اسم افتراضي','name')+field('صف أو حلقة','group')+'</div><div class="actions"><button class="primary">إضافة</button></div></form>':'');}
+const mobileEditor=(s)=>'<details class="mobile-editor"><summary>رقم واتساب ولي الأمر</summary><form id="guardian-mobile" data-student="'+esc(s.id)+'"><label>رقم الجوال السعودي<input type="tel" name="mobile" dir="ltr" maxlength="22" value="'+esc(s.guardianMobile||'')+'" placeholder="05XXXXXXXX"></label><p class="sub">اتركه فارغًا لإزالة الرقم. تحقق من أن الرقم لولي الأمر قبل الحفظ.</p><button class="primary">حفظ الرقم على هذا الجهاز</button></form></details>';
+function roster(){return '<h1>طلاب الحلقة</h1><form class="card" id="teacher-form"><h2>بيانات المعلم</h2><label>اسم المعلم<input name="teacherName" maxlength="110" value="'+esc(state.teacherName)+'" required></label><p class="sub">يظهر الاسم أعلى ورقة الطالب وعند الطباعة، وفي الورقة التي تُشارك مع ولي الأمر.</p><div class="actions"><button class="primary">حفظ اسم المعلم</button></div></form>'+contactPanel(true)+'<p class="sub">استخدم بيانات افتراضية عند الاختبار.</p><div class="card">'+state.students.map(s=>'<div class="line row"><div><b>'+esc(s.name)+'</b><div class="sub">'+esc(s.group)+'</div></div><button data-open="'+esc(s.id)+'">فتح الورقة</button>'+mobileEditor(s)+'</div>').join('')+'</div>'+(identity?.owner?'<form class="card" id="student-form"><h2>إضافة طالب تجريبي</h2><div class="grid">'+field('اسم افتراضي','name')+field('صف أو حلقة','group')+'</div><div class="actions"><button class="primary">إضافة</button></div></form>':'');}
 const statusName=x=>({pending:'بانتظار المعلم',accepted:'مقبول',declined:'مرفوض'}[x]||'غير معروف');
 const logoutLink=()=>identity?.loginMethod==='phone'?'<button type="button" data-action="phone-logout">تسجيل الخروج</button>':'<a class="wa-button" target="_top" href="/signout-with-chatgpt?return_to=%2F">تسجيل الخروج</a>';
 function phonePanel(purpose){
@@ -277,8 +280,8 @@ function phonePanel(purpose){
 function enrollmentPage(){
  const own=role==='teacher',list=enrollment.requests;
  const cs=own?'<div class="card"><h2>حلقاتي</h2>'+(enrollment.circles.length?enrollment.circles.map(c=>'<div class="line row"><b>'+esc(c.title)+'</b><button data-circle-link="'+esc(c.id)+'">نسخ رابط انضمام ولي الأمر</button></div>').join(''):'<p>أنشئ حلقة لتشارك رابط الانضمام مع أولياء الأمور.</p>')+'<form id="new-circle" class="actions"><label>اسم الحلقة<input name="title" required maxlength="105" placeholder="مثال: حلقة الإتقان"></label><button class="primary" '+(busy?'disabled':'')+'>إنشاء حلقة</button></form></div>':
- (identity?.registered?'<form class="card" id="join-form"><h2>طلب إضافة طالب للحلقة</h2>'+(joinCircle?'<p>الحلقة: <b>'+esc(joinCircle.title)+'</b></p><input type="hidden" name="circle" value="'+esc(joinCircle.id)+'">':'<label>رابط الانضمام أو رمز الحلقة<input name="circle" maxlength="350" required dir="ltr"></label>')+'<label>اسم الطالب<input name="student" maxlength="110" required></label><p class="sub">يصل الطلب إلى معلم الحلقة فقط. لا يظهر الطالب في سجله حتى يقبل الطلب.</p><button class="primary" '+(busy?'disabled':'')+'>إرسال طلب الإضافة</button></form>':'<div class="card"><p>أكمل تسجيلك كولي أمر لتقديم طلب إضافة.</p><form id="register-account"><label>اسم ولي الأمر<input name="name" required maxlength="100"></label><input type="hidden" name="role" value="guardian"><div class="actions"><button class="primary">تفعيل حساب ولي الأمر</button></div></form></div>');
- return '<div class="hero row"><div><h1>'+(own?(identity?.accountType==='center'?'إدارة حلقات التحفيظ':'الحلقات وطلبات الانضمام'):'طلبات انضمام أبنائي')+'</h1><p class="sub">التسجيل والاطلاع محميان بحساب الموقع.</p></div>'+logoutLink()+'</div>'+(phoneEnabled&&identity?.loginMethod==='chatgpt'?'<p><button data-tab="phone-link">ربط جوالي بالحساب الحالي</button></p>':'')+cs+'<div class="card"><div class="row"><h2>قائمة الطلبات</h2><button data-action="refresh-enrollment">تحديث</button></div>'+(list.length?list.map(q=>'<div class="line row"><div><b>'+esc(q.student)+'</b><p class="sub">'+esc(q.circle)+'</p></div><span class="chip">'+statusName(q.status)+'</span><button data-enroll-request="'+esc(q.id)+'">فتح الطلب</button></div>').join(''):'<p>ما فيه طلبات حتى الآن.</p>')+'</div>';
+ (identity?.registered?'<form class="card" id="join-form"><h2>طلب إضافة طالب للحلقة</h2>'+(joinCircle?'<p>الحلقة: <b>'+esc(joinCircle.title)+'</b></p><input type="hidden" name="circle" value="'+esc(joinCircle.id)+'">':'<label>رابط الانضمام أو رمز الحلقة<input name="circle" maxlength="350" required dir="ltr"></label>')+'<label>اسم الطالب<input name="student" maxlength="110" required></label>'+mobileField('guardianMobile','رقم جوال ولي أمر الطالب',identity?.mobile)+'<p class="sub">رقم التواصل يظهر لمعلم الحلقة في ملف الطالب بعد قبول الطلب، ولا يظهر في ورقة التسميع. يصل الطلب إلى معلم الحلقة فقط. لا يظهر الطالب في سجله حتى يقبل الطلب.</p><button class="primary" '+(busy?'disabled':'')+'>إرسال طلب الإضافة</button></form>':'<div class="card"><p>أكمل تسجيلك كولي أمر لتقديم طلب إضافة.</p><form id="register-account"><label>اسم ولي الأمر<input name="name" required maxlength="100"></label>'+mobileField('mobile','رقم جوال ولي الأمر',identity?.mobile)+'<input type="hidden" name="role" value="guardian"><div class="actions"><button class="primary">تفعيل حساب ولي الأمر</button></div></form></div>');
+ return '<div class="hero row"><div><h1>'+(own?(identity?.accountType==='center'?'إدارة حلقات التحفيظ':'الحلقات وطلبات الانضمام'):'طلبات انضمام أبنائي')+'</h1><p class="sub">التسجيل والاطلاع محميان بحساب الموقع.</p></div>'+logoutLink()+'</div>'+(phoneEnabled&&identity?.loginMethod==='chatgpt'?'<p><button data-tab="phone-link">ربط جوالي بالحساب الحالي</button></p>':'')+(identity?.registered&&!own?contactPanel(false):'')+cs+'<div class="card"><div class="row"><h2>قائمة الطلبات</h2><button data-action="refresh-enrollment">تحديث</button></div>'+(list.length?list.map(q=>'<div class="line row"><div><b>'+esc(q.student)+'</b><p class="sub">'+esc(q.circle)+'</p></div><span class="chip">'+statusName(q.status)+'</span><button data-enroll-request="'+esc(q.id)+'">فتح الطلب</button></div>').join(''):'<p>ما فيه طلبات حتى الآن.</p>')+'</div>';
 }
 function requestPage(){
  const q=requestDetail;if(!q)return enrollmentPage();
@@ -287,14 +290,16 @@ function requestPage(){
  (q.canDecide?'<button class="primary" data-decision="accepted" '+(busy?'disabled':'')+'>قبول وإضافة للسجل</button><button data-decision="declined" '+(busy?'disabled':'')+'>رفض الطلب</button>':
  role==='guardian'?'<button data-request-link="'+esc(q.id)+'">نسخ رابط الطلب للمعلم</button><a class="wa-button" target="_blank" rel="noopener noreferrer" href="'+esc(wa)+'">فتح واتساب لإرسال الرابط</a>':'')+'</div></article>';
 }
+const mobileField=(name,label,value='')=>'<label>'+label+'<input type="tel" name="'+name+'" maxlength="24" autocomplete="tel" required dir="ltr" placeholder="05XXXXXXXX" value="'+esc(value)+'"></label>';
+function contactPanel(isTeacher){return '<details class="card screen"><summary>بيانات التواصل</summary><form id="contact-profile">'+mobileField('mobile',isTeacher?'رقم جوال المعلم أو مسؤول التحفيظ':'رقم جوال ولي الأمر',identity?.mobile)+'<p class="sub">رقم التواصل لا يُعرض في ورقة الطالب، وليس طريقة للدخول.</p><div class="actions"><button class="primary">حفظ رقم التواصل</button></div></form></details>';}
 function registerPage(){
- return '<div class="hero"><h1>تسجيل حساب في وِرد الذات</h1><p class="sub">حساب المعلم يدير حلقاته، وولي الأمر يرسل طلب إضافة ابنه ويتابع ورقته بعد القبول.</p></div><form id="register-account" class="card"><label>الاسم<input name="name" maxlength="100" required></label><label>نوع الحساب<select name="role"><option value="guardian">ولي أمر</option>'+(joinId?'':'<option value="teacher">معلّم</option><option value="center">مسؤول التحفيظ</option>')+'</select></label><div class="actions"><button class="primary" '+(busy?'disabled':'')+'>إنشاء الحساب</button>'+logoutLink()+'</div></form>';
+ return '<div class="hero"><h1>تسجيل حساب في وِرد الذات</h1><p class="sub">حساب المعلم يدير حلقاته، وولي الأمر يرسل طلب إضافة ابنه ويتابع ورقته بعد القبول.</p></div><form id="register-account" class="card"><label>الاسم<input name="name" maxlength="100" required></label>'+mobileField('mobile','رقم الجوال للتواصل',identity?.mobile)+'<label>نوع الحساب<select name="role"><option value="guardian">ولي أمر</option>'+(joinId?'':'<option value="teacher">معلّم</option><option value="center">مسؤول التحفيظ</option>')+'</select></label><div class="actions"><button class="primary" '+(busy?'disabled':'')+'>إنشاء الحساب</button>'+logoutLink()+'</div></form>';
 }
 function render(){
  const view=$('#view'),nav=$('#nav'),previous=$('#share-box')?.open;
  if(role==='signin'||role==='new'){
   nav.innerHTML='';$('.notice').textContent='سجلات الطلاب وطلبات الانضمام لا تُعرض دون تسجيل الدخول.';
-  view.innerHTML=role==='signin'?phonePanel('login')+'<div class="hero"><h1>'+(joinId?'الانضمام إلى حلقة تحفيظ':'التسجيل في وِرد الذات')+'</h1><p>ادخل بحسابك لإنشاء مساحة معلم أو ولي أمر.</p><div class="actions"><a class="wa-button" target="_top" href="'+esc(signin())+'">الدخول والتسجيل باستخدام ChatGPT</a></div></div>':registerPage();
+  view.innerHTML=role==='signin'?phonePanel('login')+'<div class="hero"><h1>'+(joinId?'الانضمام إلى حلقة تحفيظ':'التسجيل في وِرد الذات')+'</h1><p>ادخل بحساب بريدك الإلكتروني لإنشاء مساحة معلم أو ولي أمر.</p><div class="actions"><a class="wa-button" target="_top" href="'+esc(signin())+'">الدخول بالبريد عبر ChatGPT</a></div></div>':registerPage();
   $('#status').textContent=status;return;
  }
  if(role==='loading'||role==='blocked'){nav.innerHTML='';view.innerHTML='<p class="empty">'+(role==='loading'?'جارٍ التحقق من الوصول…':'يلزم الدخول بالحساب الذي دُعي إلى الموقع.')+'</p>';$('#status').textContent=status;return}
@@ -313,7 +318,7 @@ function render(){
  const s=student(),tabs=guardian?[['sheet','ورقة الطالب']]:[['register','سجل الطلاب'],['sheet','ورقة الطالب']];
  $('#nav').innerHTML=tabs.map(([id,n])=>'<button data-tab="'+id+'" '+(tab===id?'aria-current="page"':'')+'>'+n+'</button>').join('');
  $('#view').innerHTML=backBar()+(!guardian&&tab==='sheet'&&s?'<div class="row">'+pick()+'<button data-action="guardian">معاينة ولي الأمر</button></div>':guardian?'<div class="screen"><p class="muted">محاكاة لعرض ولي الأمر لهذا الطالب فقط.</p></div>':'')+
- (tab==='phone-link'?phonePanel('link'):tab==='enrollment'?enrollmentPage():tab==='request'?requestPage():!s&&!['roster','register'].includes(tab)?'<p class="empty">لم يُقبل أي طالب بعد. افتح «الحلقات والطلبات» لإنشاء حلقة ومراجعة الطلبات.</p>':tab==='daily'&&!guardian?dailyList():tab==='daily-dispatch'&&!guardian?dailyDispatch():tab==='daily-paper'&&!guardian?dailyPaper():tab==='register'&&!guardian?register():tab==='record'&&!guardian?record(s):tab==='plans'?plans(s):tab==='roster'&&!guardian?roster():sheet(s)+(!guardian?shareForm(s):''));
+ (tab==='phone-link'?phonePanel('link'):tab==='enrollment'?enrollmentPage():tab==='request'?requestPage():!s&&!['roster','register'].includes(tab)?'<p class="empty">لم يُقبل أي طالب بعد. افتح «الحلقات والطلبات» لإنشاء حلقة ومراجعة الطلبات.</p>':tab==='daily'&&!guardian?dailyList():tab==='daily-dispatch'&&!guardian?dailyDispatch():tab==='daily-paper'&&!guardian?dailyPaper():tab==='register'&&!guardian?register():tab==='record'&&!guardian?record(s):tab==='plans'?plans(s):tab==='roster'&&!guardian?roster():sheet(s)+(!guardian?'<div class="card screen"><h2>تواصل ولي الأمر</h2>'+mobileEditor(s)+'</div>'+shareForm(s):''));
  if(previous&&$('#share-box'))$('#share-box').open=true;
  $('#status').textContent=status;
  if(preview&&tab==='plans'&&!guardian)document.querySelector('[data-action="accept-plan"]')?.closest('article')?.scrollIntoView({block:'nearest'});
@@ -371,17 +376,19 @@ document.addEventListener('submit',e=>{
    phoneNumber=String(d.get('phone')||'');const purpose=d.get('purpose');
    task=()=>api('/api/phone/start','POST',{phone:phoneNumber,purpose}).then(r=>{phonePending={challenge:r.challenge,purpose};status='تم طلب رمز التحقق عبر واتساب.';});
   }else if(phonePending){task=()=>api('/api/phone/check','POST',{challenge:phonePending.challenge,code:d.get('code')}).then(()=>location.reload());}
+  if(ef.id==='contact-profile'&&identity?.registered)task=()=>api('/api/profile/contact','POST',{mobile:d.get('mobile')}).then(r=>{identity.mobile=r.mobile;dirty=false;status='حُفظ رقم التواصل.';});
   if(task){busy=true;Promise.resolve().then(task).catch(x=>{status=x.message}).finally(()=>{busy=false;render();});return;}
  }
- if(['register-account','new-circle','join-form'].includes(ef.id)&&!busy){
+ if(['register-account','new-circle','join-form','contact-profile'].includes(ef.id)&&!busy){
   const d=new FormData(ef);let task;
-  if(ef.id==='register-account'&&['new','guardian'].includes(role))task=()=>api('/api/register','POST',{name:d.get('name'),role:d.get('role')}).then(()=>location.reload());
+  if(ef.id==='register-account'&&['new','guardian'].includes(role))task=()=>api('/api/register','POST',{name:d.get('name'),role:d.get('role'),mobile:d.get('mobile')}).then(()=>location.reload());
   if(ef.id==='new-circle'&&role==='teacher')task=()=>api('/api/circles','POST',{title:d.get('title')}).then(async()=>{await loadEnrollment();status='أُنشئت الحلقة. انسخ رابط الانضمام من قائمتها.';});
   if(ef.id==='join-form'&&role==='guardian')task=()=>{
    const value=String(d.get('circle')||'').trim(),m=/(?:^|\/join\/)([a-f0-9-]{36})(?:$|[?#])/.exec(value);
    if(!m)throw Error('أدخل رابط انضمام الحلقة أو رمزها كما أرسله المعلم.');
-   return api('/api/enrollment','POST',{circle:m[1],student:d.get('student')}).then(async r=>{await loadEnrollment();await openRequest(r.id);status='وصل الطلب إلى قائمة المعلم. يمكنك مشاركة رابط الطلب معه.';});
+   return api('/api/enrollment','POST',{circle:m[1],student:d.get('student'),guardianMobile:d.get('guardianMobile')}).then(async r=>{await loadEnrollment();await openRequest(r.id);status='وصل الطلب إلى قائمة المعلم. يمكنك مشاركة رابط الطلب معه.';});
   };
+  if(ef.id==='contact-profile'&&identity?.registered)task=()=>api('/api/profile/contact','POST',{mobile:d.get('mobile')}).then(r=>{identity.mobile=r.mobile;dirty=false;status='حُفظ رقم التواصل.';});
   if(task){busy=true;Promise.resolve().then(task).catch(x=>{status=x.message}).finally(()=>{busy=false;render();});return;}
  }
  if(role==='guardian'&&e.target.id==='guardian-feedback'&&!busy){

@@ -39,7 +39,7 @@ export default {async fetch(req,env){
   const {userId,email:em,method:loginMethod}=identity;
   const OWNER=email(env.WIRD_OWNER_EMAIL);if(!validEmail(OWNER))return json({error:'إعداد حساب المعلم غير مكتمل.'},503);
   const owner=em===OWNER;
-  const account=owner?null:await env.DB.prepare('SELECT role,name FROM wird_accounts WHERE user_id=?').bind(userId).first();
+  const account=await env.DB.prepare('SELECT role,name,mobile FROM wird_accounts WHERE user_id=?').bind(userId).first();
   const role=owner?'teacher':account?.role==='center'?'teacher':account?.role||'new';
   const now=()=>new Date().toISOString();
   const allowedTeacher=async (id)=>{
@@ -50,16 +50,24 @@ export default {async fetch(req,env){
   if(method==='GET'&&path==='/api/me'){
    let resultRole=role;
    if(role==='new'&&await env.DB.prepare('SELECT 1 FROM guardian_sheets WHERE guardian_email=? LIMIT 1').bind(em).first())resultRole='guardian';
-   return json({role:resultRole,loginMethod,registered:owner||!!account,owner,accountKey:role==='teacher'&&!owner?userId:null,name:account?.name||'',accountType:account?.role||'teacher'});
+   return json({role:resultRole,loginMethod,registered:owner||!!account,owner,accountKey:role==='teacher'&&!owner?userId:null,name:account?.name||'',mobile:account?.mobile||'',accountType:account?.role||'teacher'});
   }
   if(path==='/api/register'&&method==='POST'){
    if(!sameOrigin(req,u,env))return json({error:'الطلب ليس من الموقع.'},403);
    if(role!=='new')return json({error:'الحساب مسجل مسبقًا.'},409);
-   const b=await parse(req,4096),name=str(b?.name,100), r=choices(b?.role,['teacher','center','guardian']);
-   if(name.length<2||!r)return json({error:'أدخل الاسم وحدد نوع الحساب.'},400);
+   const b=await parse(req,4096),name=str(b?.name,100), mobile=normalizeSaudiMobile(b?.mobile),r=choices(b?.role,['teacher','center','guardian']);
+   if(name.length<2||!r||!mobile)return json({error:'أدخل الاسم ورقم جوال سعودي صحيحًا وحدد نوع الحساب.'},400);
    if(r!=='guardian'&&await env.DB.prepare('SELECT 1 FROM guardian_sheets WHERE guardian_email=? LIMIT 1').bind(em).first())return json({error:'هذا الحساب مرتبط حاليًا كولي أمر.'},409);
-   const out=await env.DB.prepare('INSERT OR IGNORE INTO wird_accounts(user_id,role,name) VALUES(?,?,?)').bind(userId,r,name).run();
+   const out=await env.DB.prepare('INSERT OR IGNORE INTO wird_accounts(user_id,role,name,mobile) VALUES(?,?,?,?)').bind(userId,r,name,mobile).run();
    return out.meta.changes?json({ok:true,role:r}):json({error:'الحساب مسجل مسبقًا.'},409);
+  }
+  if(path==='/api/profile/contact'&&method==='POST'){
+   if(role==='new'||!sameOrigin(req,u,env))return json({error:'أكمل تسجيل الحساب أولًا.'},403);
+   const b=await parse(req,4096),mobile=normalizeSaudiMobile(b?.mobile);
+   if(!mobile)return json({error:'أدخل رقم جوال سعودي صحيحًا.'},400);
+   if(owner)await env.DB.prepare("INSERT INTO wird_accounts(user_id,role,name,mobile) VALUES(?,'teacher','',?) ON CONFLICT(user_id) DO UPDATE SET mobile=excluded.mobile").bind(userId,mobile).run();
+   else await env.DB.prepare('UPDATE wird_accounts SET mobile=? WHERE user_id=?').bind(mobile,userId).run();
+   return json({mobile});
   }
   if(path==='/api/circles'&&method==='POST'){
    if(role!=='teacher'||!sameOrigin(req,u,env))return json({error:'للمعلّم فقط.'},403);
@@ -76,17 +84,17 @@ export default {async fetch(req,env){
   }
   if(path==='/api/enrollment'&&method==='POST'){
    if(role!=='guardian'||!sameOrigin(req,u,env))return json({error:'سجّل حساب ولي أمر لتقديم الطلب.'},403);
-   const b=await parse(req,4096),student=str(b?.student,110).replace(/\s+/g,' '),circle=b?.circle;
-   if(!uuid(circle)||student.length<2)return json({error:'أدخل اسم الطالب ورمز الحلقة الصحيح.'},400);
+   const b=await parse(req,4096),student=str(b?.student,110).replace(/\s+/g,' '),circle=b?.circle,mobile=normalizeSaudiMobile(b?.guardianMobile);
+   if(!uuid(circle)||student.length<2||!mobile)return json({error:'أدخل اسم الطالب ورمز الحلقة ورقم جوال ولي الأمر.'},400);
    const id=crypto.randomUUID(),at=now();
-   const r=await env.DB.prepare("INSERT OR IGNORE INTO wird_requests(id,circle_id,guardian_id,guardian_email,student_name,status,made_at,updated_at) SELECT ?,id,?,?,?,'pending',?,? FROM wird_circles WHERE id=? AND (SELECT count(*) FROM wird_requests WHERE guardian_id=? AND status='pending')<25 AND (SELECT count(*) FROM wird_requests WHERE circle_id=? AND status='pending')<200").bind(id,userId,em,student,at,at,circle,userId,circle).run();
+   const r=await env.DB.prepare("INSERT OR IGNORE INTO wird_requests(id,circle_id,guardian_id,guardian_email,student_name,guardian_mobile,status,made_at,updated_at) SELECT ?,id,?,?,?,?,'pending',?,? FROM wird_circles WHERE id=? AND (SELECT count(*) FROM wird_requests WHERE guardian_id=? AND status='pending')<25 AND (SELECT count(*) FROM wird_requests WHERE circle_id=? AND status='pending')<200").bind(id,userId,em,student,mobile,at,at,circle,userId,circle).run();
    if(r.meta.changes)return json({id,status:'pending'},201);
    const old=await env.DB.prepare('SELECT id,status FROM wird_requests WHERE circle_id=? AND guardian_id=? AND student_name=?').bind(circle,userId,student).first();
    return old?json(old):json({error:'الحلقة غير متاحة أو بلغت حد الطلبات المعلّقة.'},409);
   }
   if(path==='/api/enrollment'&&method==='GET'){
    if(role==='teacher'){
-    const [cs,qs]=await Promise.all([env.DB.prepare('SELECT id,title FROM wird_circles WHERE teacher_id=? ORDER BY created_at DESC').bind(userId).all(),env.DB.prepare('SELECT q.id,q.student_name AS student,q.status,q.circle_id AS circleId,c.title AS circle,q.made_at AS madeAt,g.sheet,g.revision FROM wird_requests q JOIN wird_circles c ON c.id=q.circle_id LEFT JOIN guardian_sheets g ON g.student_id=q.id WHERE c.teacher_id=? ORDER BY q.made_at DESC LIMIT 400').bind(userId).all()]);
+    const [cs,qs]=await Promise.all([env.DB.prepare('SELECT id,title FROM wird_circles WHERE teacher_id=? ORDER BY created_at DESC').bind(userId).all(),env.DB.prepare("SELECT q.id,q.student_name AS student,q.status,q.circle_id AS circleId,c.title AS circle,q.made_at AS madeAt,CASE WHEN q.status='accepted' THEN q.guardian_mobile ELSE '' END AS guardianMobile,g.sheet,g.revision FROM wird_requests q JOIN wird_circles c ON c.id=q.circle_id LEFT JOIN guardian_sheets g ON g.student_id=q.id WHERE c.teacher_id=? ORDER BY q.made_at DESC LIMIT 400").bind(userId).all()]);
     return json({circles:cs.results,requests:qs.results.map(q=>({...q,sheet:q.sheet?JSON.parse(q.sheet):null}))});
    }
    const qs=await env.DB.prepare('SELECT q.id,q.student_name AS student,q.status,q.circle_id AS circleId,c.title AS circle,q.made_at AS madeAt FROM wird_requests q JOIN wird_circles c ON c.id=q.circle_id WHERE q.guardian_id=? ORDER BY q.made_at DESC LIMIT 200').bind(userId).all();

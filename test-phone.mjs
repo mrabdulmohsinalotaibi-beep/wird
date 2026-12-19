@@ -6,7 +6,7 @@ const db=new DatabaseSync(':memory:');
 for(const n of readdirSync('drizzle').filter(n=>n.endsWith('.sql')).sort()) db.exec(readFileSync('drizzle/'+n,'utf8'));
 const DB={prepare(sql){return {bind(...a){const q=db.prepare(sql);return {first:async()=>q.get(...a),all:async()=>({results:q.all(...a)}),run:async()=>({meta:q.run(...a)})}}};},async batch(x){db.exec('BEGIN');try{const result=[];for(const q of x)result.push(await q.run());db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}};
 const site='https://wird.example.test', owner='owner@example.test';
-const env={DB,WIRD_OWNER_EMAIL:owner,WIRD_SITE_ORIGIN:site,WIRD_VERIFY_WHATSAPP_READY:'true',WIRD_VERIFY_ACCOUNT_SID:'AC'+'a'.repeat(32),WIRD_VERIFY_SERVICE_SID:'VA'+'b'.repeat(32),WIRD_VERIFY_AUTH_TOKEN:'Z'.repeat(32)};
+const env={DB,WIRD_OWNER_EMAIL:owner,WIRD_SITE_ORIGIN:site,WIRD_LOGIN_METHOD:'mobile',WIRD_VERIFY_WHATSAPP_READY:'true',WIRD_VERIFY_ACCOUNT_SID:'AC'+'a'.repeat(32),WIRD_VERIFY_SERVICE_SID:'VA'+'b'.repeat(32),WIRD_VERIFY_AUTH_TOKEN:'Z'.repeat(32)};
 const verified=new Map();let sent=0;
 globalThis.fetch=async(url,opt)=>{
  assert.match(url,/^https:\/\/verify\.twilio\.com\/v2\/Services\//);assert.equal(opt.redirect,'error');
@@ -45,7 +45,7 @@ const sess=db.prepare('SELECT digest FROM wird_phone_sessions').get();
 assert.notEqual(sess.digest,c.split('=')[1]);
 await data(check(ch),403);
 let profile=await data(req('/api/me',{cookie:c}),200);assert.equal(profile.role,'new');assert.equal(profile.loginMethod,'phone');
-await data(req('/api/register',{cookie:c,body:{name:'معلّم اختبار',role:'teacher'}}),200);
+await data(req('/api/register',{cookie:c,body:{name:'معلّم اختبار',role:'teacher',mobile:'0500000001'}}),200);
 profile=await data(req('/api/me',{cookie:c}),200);assert.equal(profile.role,'teacher');
 const ownerCtx={siteId:'owner-fixture',siteEmail:owner};
 const ch2=(await data(begin('0500000002','link',ownerCtx),200)).challenge;
@@ -58,3 +58,5 @@ await data(check(h3),403);
 await data(req('/api/phone/logout',{body:{},cookie:c}),200);
 await data(req('/api/me',{cookie:c}),401);
 console.log('Phone verification tests passed: provider disabled, consent-free mock, OTP, rate limits, session, linking and revocation.');
+
+const emailMode=await worker.fetch(new Request(site+'/api/phone/config'),{...env,WIRD_LOGIN_METHOD:'email'});assert.equal((await emailMode.json()).enabled,false);
