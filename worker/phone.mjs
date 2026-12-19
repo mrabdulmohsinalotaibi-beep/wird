@@ -1,7 +1,7 @@
 const AUTH_COOKIE='__Host-wird_session';
 const SESSION_SECONDS=7*24*3600;
 const clockSeconds=()=>Math.floor(Date.now()/1000);
-const cfgOn=e=>/^AC[0-9a-f]{32}$/i.test(e.WIRD_VERIFY_ACCOUNT_SID||'')&&/^VA[0-9a-f]{32}$/i.test(e.WIRD_VERIFY_SERVICE_SID||'')&&/^[A-Za-z0-9]{24,128}$/.test(e.WIRD_VERIFY_AUTH_TOKEN||'');
+const cfgOn=e=>e.WIRD_VERIFY_WHATSAPP_READY==='true'&&/^AC[0-9a-f]{32}$/i.test(e.WIRD_VERIFY_ACCOUNT_SID||'')&&/^VA[0-9a-f]{32}$/i.test(e.WIRD_VERIFY_SERVICE_SID||'')&&/^[A-Za-z0-9]{24,128}$/.test(e.WIRD_VERIFY_AUTH_TOKEN||'');
 const hex=bytes=>Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
 const hash=v=>crypto.subtle.digest('SHA-256',new TextEncoder().encode(v)).then(hex);
 const secret=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -27,13 +27,13 @@ async function callVerify(env,path,values){
 }
 async function phoneRoutes(req,env,u,siteIdentity){
  const p=u.pathname,method=req.method;
- if(p==='/api/phone/config'&&method==='GET')return json({enabled:cfgOn(env)});
+ if(p==='/api/phone/config'&&method==='GET')return json({enabled:cfgOn(env),channel:'whatsapp'});
  if(method!=='POST'||!sameOrigin(req,u,env))return json({error:'هذا الإجراء متاح من داخل الموقع فقط.'},403);
  if(p==='/api/phone/logout'){
   const t=tokenIn(req);if(t)await env.DB.prepare('DELETE FROM wird_phone_sessions WHERE digest=?').bind(await hash(t)).run();
   return phoneReply({ok:true},sessionCookie('',0));
  }
- if(!cfgOn(env))return json({error:'خدمة التحقق بالجوال لم تُفعّل بعد.'},503);
+ if(!cfgOn(env))return json({error:'خدمة إرسال رموز واتساب لم تُفعّل بعد.'},503);
  const b=await parse(req,4096),at=clockSeconds();if(!b)return json({error:'أدخل البيانات المطلوبة.'},400);
  if(p==='/api/phone/start'){
   const phone=normalizeSaudiMobile(b.phone),purpose=choices(b.purpose,['login','link']);
@@ -47,8 +47,8 @@ async function phoneRoutes(req,env,u,siteIdentity){
   const id=secret(),who=purpose==='link'?siteIdentity.userId:'',em=purpose==='link'?siteIdentity.email:'';
   const active=await env.DB.prepare('INSERT INTO wird_phone_challenges(phone,challenge,purpose,target_user_id,target_email,created_at,expires_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET challenge=excluded.challenge,verification_sid=\'\',purpose=excluded.purpose,target_user_id=excluded.target_user_id,target_email=excluded.target_email,attempts=0,used=0,created_at=excluded.created_at,expires_at=excluded.expires_at WHERE wird_phone_challenges.created_at<=?').bind(phone,id,purpose,who,em,at,at+600,at-60).run();
   if(!active.meta.changes)return json({error:'انتظر دقيقة قبل طلب رمز جديد.'},429);
-  const v=await callVerify(env,'Verifications',{To:'+'+phone,Channel:'sms'});
-  if(!v||!/^VE[0-9a-f]{32}$/i.test(v.sid||'')||v.status!=='pending'||v.to!=='+'+phone)return json({error:'لم نتمكن من إرسال رمز التحقق الآن.'},502);
+  const v=await callVerify(env,'Verifications',{To:'+'+phone,Channel:'whatsapp'});
+  if(!v||!/^VE[0-9a-f]{32}$/i.test(v.sid||'')||v.status!=='pending'||v.to!=='+'+phone)return json({error:'لم نتمكن من إرسال رمز واتساب الآن.'},502);
   const saved=await env.DB.prepare('UPDATE wird_phone_challenges SET verification_sid=? WHERE phone=? AND challenge=?').bind(v.sid,phone,id).run();
   return saved.meta.changes?json({challenge:id}):json({error:'طلب الرمز تغيّر. حاول من جديد.'},409);
  }

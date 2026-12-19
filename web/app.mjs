@@ -271,8 +271,8 @@ const statusName=x=>({pending:'بانتظار المعلم',accepted:'مقبول
 const logoutLink=()=>identity?.loginMethod==='phone'?'<button type="button" data-action="phone-logout">تسجيل الخروج</button>':'<a class="wa-button" target="_top" href="/signout-with-chatgpt?return_to=%2F">تسجيل الخروج</a>';
 function phonePanel(purpose){
  if(!phoneEnabled)return '';
- if(phonePending&&phonePending.purpose===purpose)return '<form class="card" id="phone-check"><h2>أدخل رمز التحقق</h2><p>أرسلنا رمزًا للرقم الذي أدخلته. لا تشارك الرمز مع أحد.</p><label>رمز التحقق<input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required dir="ltr"></label><div class="actions"><button class="primary" '+(busy?'disabled':'')+'>تحقق ومتابعة</button><button type="button" data-action="phone-reset">تغيير الرقم أو طلب رمز جديد</button></div></form>';
- return '<form class="card" id="phone-start"><h2>'+(purpose==='link'?'ربط حسابي الحالي برقم الجوال':'التسجيل أو الدخول برقم الجوال')+'</h2><p class="sub">'+(purpose==='link'?'بعد التحقق تقدر تدخل برقمك وتبقى سجلاتك في نفس الحساب.':'أدخل رقم جوال سعودي، وأرسل لك رمز تحقق. لا يلزم بريد للحساب الجديد.')+'</p><input name="purpose" type="hidden" value="'+purpose+'"><label>رقم الجوال<input name="phone" type="tel" autocomplete="tel" required dir="ltr" maxlength="24" placeholder="05XXXXXXXX" value="'+esc(phoneNumber)+'"></label><div class="actions"><button class="primary" '+(busy?'disabled':'')+'>إرسال رمز التحقق</button></div></form>';
+ if(phonePending&&phonePending.purpose===purpose)return '<form class="card" id="phone-check"><h2>أدخل رمز التحقق</h2><p>أرسلنا الرمز عبر واتساب للرقم الذي أدخلته. لا تشارك الرمز مع أحد.</p><label>رمز التحقق<input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required dir="ltr"></label><div class="actions"><button class="primary" '+(busy?'disabled':'')+'>تحقق ومتابعة</button><button type="button" data-action="phone-reset">تغيير الرقم أو طلب رمز جديد</button></div></form>';
+ return '<form class="card" id="phone-start"><h2>'+(purpose==='link'?'ربط حسابي الحالي برقم الجوال':'التسجيل أو الدخول برقم الجوال')+'</h2><p class="sub">'+(purpose==='link'?'بعد التحقق تقدر تدخل برقمك وتبقى سجلاتك في نفس الحساب.':'أدخل رقم واتساب سعودي لتستلم رمز التحقق. لا يلزم بريد للحساب الجديد.')+'</p><input name="purpose" type="hidden" value="'+purpose+'"><label>رقم الجوال<input name="phone" type="tel" autocomplete="tel" required dir="ltr" maxlength="24" placeholder="05XXXXXXXX" value="'+esc(phoneNumber)+'"></label><div class="actions"><button class="primary" '+(busy?'disabled':'')+'>إرسال رمز على واتساب</button></div></form>';
 }
 function enrollmentPage(){
  const own=role==='teacher',list=enrollment.requests;
@@ -369,7 +369,7 @@ document.addEventListener('submit',e=>{
   const d=new FormData(ef);let task;
   if(ef.id==='phone-start'){
    phoneNumber=String(d.get('phone')||'');const purpose=d.get('purpose');
-   task=()=>api('/api/phone/start','POST',{phone:phoneNumber,purpose}).then(r=>{phonePending={challenge:r.challenge,purpose};status='تم طلب رمز التحقق.';});
+   task=()=>api('/api/phone/start','POST',{phone:phoneNumber,purpose}).then(r=>{phonePending={challenge:r.challenge,purpose};status='تم طلب رمز التحقق عبر واتساب.';});
   }else if(phonePending){task=()=>api('/api/phone/check','POST',{challenge:phonePending.challenge,code:d.get('code')}).then(()=>location.reload());}
   if(task){busy=true;Promise.resolve().then(task).catch(x=>{status=x.message}).finally(()=>{busy=false;render();});return;}
  }
