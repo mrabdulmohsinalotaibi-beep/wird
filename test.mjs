@@ -42,3 +42,12 @@ assert.match(periodReportText(wr),/الأسبوعي/);assert.match(periodReportT
 assert.equal(new URL(periodWhatsAppLink(wr)).pathname,'/966500000000');
 assert.equal(periodWhatsAppLink({...wr,demo:true}),'');
 console.log('Weekly range and individual dispatch checks passed.');
+const {isWeekend,lastTeachingDay}=await import('./web/core.mjs');
+assert.equal(isWeekend('2026-12-18'),true);
+assert.equal(isWeekend('2026-12-19'),true);
+assert.equal(isWeekend('2026-12-20'),false);
+assert.equal(lastTeachingDay('2026-12-19'),'2026-12-17');
+assert.throws(()=>plan({...p,days:[0,5],review:[]}),/إجازة/);
+assert.throws(()=>plan({...p,days:[0,6],review:[6]}),/إجازة/);
+assert.ok(plan(p).every(x=>!isWeekend(x.date)));
+console.log('Friday/Saturday protection checks passed.');

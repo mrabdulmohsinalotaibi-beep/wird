@@ -11,6 +11,7 @@ export function datesFrom(start,kind,end){
 }
 export function plan(p){
  const dayset=new Set(p.days.map(Number));const rev=new Set(p.review.map(Number));
+ if([...dayset,...rev].some(d=>d===5||d===6))throw Error('الجمعة والسبت إجازة ولا تُجدول فيهما حصص.');
  if(!dayset.size)throw Error('اختر يوم تسميع واحدًا على الأقل.');
  if([...rev].some(d=>!dayset.has(d)))throw Error('أيام المراجعة يجب أن تكون ضمن أيام التسميع.');
  const ds=datesFrom(p.start,p.kind,p.end).filter(x=>dayset.has(x.day));
@@ -101,4 +102,14 @@ export function periodWhatsAppLink(entry){
  const number=normalizeSaudiMobile(entry.student?.guardianMobile);
  if(!number||!entry.records?.length||entry.days?.length!==7)return '';
  return 'https://wa.me/'+number+'?text='+encodeURIComponent(periodReportText(entry));
+}
+
+export function isWeekend(iso){
+ const w=hijriParts(iso)?.w;return w===5||w===6;
+}
+export function lastTeachingDay(iso){
+ if(!hijriParts(iso))return '';
+ let t=+new Date(iso+'T12:00Z'),d=iso;
+ while(isWeekend(d)){t-=86400000;d=new Date(t).toISOString().slice(0,10);}
+ return d;
 }

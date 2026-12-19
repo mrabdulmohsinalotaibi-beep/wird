@@ -49,3 +49,9 @@ footer{border-top:1px solid #aec0b0;padding:10px 0 16px;font-size:.87rem}
 @media(max-width:520px){.brand{padding:10px 0 9px}.brand-caption{font-size:.82rem}.register-actions{width:100%}.register-actions button{flex:1}.controls>.period-select{width:100%}.controls>.period-select button{flex:1;white-space:normal}.controls{padding:8px}.paper{padding:8px}.paper-head .paper-meta{gap:4px 8px}}
 @media(max-width:375px){#view .grid{grid-template-columns:1fr}.register-actions button{font-size:.9rem;min-width:0}.controls>.period-select button{padding-inline:5px;font-size:.9rem}}
 @media print{body{background:#fff}.paper{border:0;box-shadow:none;border-radius:0;padding:0}.paper-mark{--mark:78px;height:41px;margin:0 auto 1mm}#view .monthly tbody th{background:#fff!important}#view .monthly thead th{background:#eee!important}}
+
+/* Weekend dates stay readable but have no editing controls. */
+#view .register .day-off,#view .monthly .day-off>th,#view .monthly .day-off>td,.checkrow label.day-off{color:#55615b;background-color:#e9ece9;background-image:repeating-linear-gradient(135deg,transparent 0 6px,#2839300c 6px 7px);cursor:default}
+#view .day-off small{display:block;font-weight:500;font-size:.82rem}
+#view .monthly .day-off td[colspan]{text-align:center;font-weight:650}
+@media print{#view .monthly .day-off th,#view .monthly .day-off td{background:#ededed!important;print-color-adjust:exact}}
