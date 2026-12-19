@@ -113,3 +113,17 @@ export function lastTeachingDay(iso){
  while(isWeekend(d)){t-=86400000;d=new Date(t).toISOString().slice(0,10);}
  return d;
 }
+
+export function readonlySheetURL(site,studentId,period){
+ if(typeof studentId!=='string'||!/^[a-zA-Z0-9-]{1,50}$/.test(studentId))return '';
+ const u=new URL('/read/'+studentId,site);
+ if(u.protocol!=='https:'&&u.hostname!=='127.0.0.1'&&u.hostname!=='localhost')return '';
+ if(hijriDates(period).length)u.searchParams.set('month',period);
+ return u.href;
+}
+export function readonlyWhatsAppURL(site,id,month,number,{demo=false}={}){
+ const n=normalizeSaudiMobile(number);
+ if(demo||!n)return '';
+ const url=readonlySheetURL(site,id,month);
+ return url?'https://wa.me/'+n+'?text='+encodeURIComponent('السلام عليكم ورحمة الله وبركاته.\nورقة متابعة التسميع الشهرية في وِرد الذات متاحة للقراءة فقط من حساب ولي الأمر المدعو:\n'+url):'';
+}

@@ -68,3 +68,11 @@ assert.match(el('#view').innerHTML,/id="guardian-feedback"/);
 assert.match(readFileSync('web/style.css','utf8'),/size:A4 portrait/);
 console.log('UI checks passed: day/week/month, navigation, unsaved confirmation, guardian form.');
 assert.match(el('#view').innerHTML,/<div class="paper-mark"><img src="\/logo\.png"/);
+
+globalThis.location=new URL('https://wird.example.test/read/t1?month=h1448-07');
+globalThis.fetch=async url=>Response.json(url==='/api/read/t1'?{sheet:{id:'t1',name:'ورقة قراءة اختبار',group:'صف تجريبي',log:[{d:'2026-12-19',memo:'رصد سابق',attendance:'حاضر'}],plans:[],revision:1}}:{responses:[]});
+await import('./web/app.mjs?reader');await new Promise(r=>setTimeout(r,10));
+assert.match(el('#view').innerHTML,/ورقة قراءة اختبار/);
+assert.match(el('#view').innerHTML,/ورقة التسميع الشهرية/);
+assert.doesNotMatch(el('#view').innerHTML,/data-edit=|guardian-feedback|خطة التسميع|اختر طالبًا/);
+assert.match(el('.notice').textContent,/للمشاهدة فقط/);

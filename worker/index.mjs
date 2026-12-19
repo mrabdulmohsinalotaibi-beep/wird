@@ -24,7 +24,7 @@ async function parse(req,max=256000){
 export default {async fetch(req,env){
  const u=new URL(req.url),path=u.pathname,method=req.method;
  if(!path.startsWith('/api/')){
-  const fallback=path==='/guardian'?'/':path;const mime={'/':'text/html','/app.mjs':'text/javascript','/core.mjs':'text/javascript','/style.css':'text/css','/logo.png':'image/png'};
+  const fallback=path==='/guardian'||/^\/read\/[a-zA-Z0-9-]{1,50}$/.test(path)?'/':path;const mime={'/':'text/html','/app.mjs':'text/javascript','/core.mjs':'text/javascript','/style.css':'text/css','/logo.png':'image/png'};
   if(!Object.hasOwn(assets,fallback)||!['GET','HEAD'].includes(method))return new Response('Not found',{status:404,headers:baseHeaders});
   const img=fallback==='/logo.png',body=method==='HEAD'?null:img?Uint8Array.from(atob(assets[fallback]),c=>c.charCodeAt(0)):assets[fallback];
   return new Response(body,{headers:{...baseHeaders,'content-type':mime[fallback]+(img?'':'; charset=utf-8')}});
@@ -35,6 +35,12 @@ export default {async fetch(req,env){
  const owner=em===OWNER;
  if(method==='GET'&&path==='/api/me')return json({role:owner?'teacher':'guardian'});
  try{
+  const readOnly=path.match(/^\/api\/read\/([a-zA-Z0-9-]{1,50})$/);
+  if(readOnly){
+   if(method!=='GET')return json({error:'هذا الرابط للقراءة فقط.'},405);
+   const x=await env.DB.prepare('SELECT sheet,revision,updated_at FROM guardian_sheets WHERE student_id=? AND guardian_email=?').bind(readOnly[1],em).first();
+   return x?json({sheet:{...JSON.parse(x.sheet),publishedAt:x.updated_at,revision:x.revision}}):json({error:'الرابط غير متاح لهذا الحساب أو أُلغيت مشاركته.'},404);
+  }
   if(method==='GET'&&path==='/api/guardian'){
    if(owner)return json({sheets:[]});
    const r=await env.DB.prepare('SELECT sheet,updated_at,revision FROM guardian_sheets WHERE guardian_email=? ORDER BY updated_at DESC LIMIT 30').bind(em).all();

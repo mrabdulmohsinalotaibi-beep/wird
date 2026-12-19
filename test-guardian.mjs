@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import worker from './dist/server/index.js';
 const db=new DatabaseSync(':memory:');db.exec(readFileSync('drizzle/0000_guardian_sheets.sql','utf8'));db.exec(readFileSync('drizzle/0001_guardian_responses.sql','utf8'));
-const DB={prepare(sql){return {bind(...a){const c=db.prepare(sql);return {all:async()=>({results:c.all(...a)}),run:async()=>({meta:c.run(...a)})}}}}};
+const DB={prepare(sql){return {bind(...a){const c=db.prepare(sql);return {all:async()=>({results:c.all(...a)}),first:async()=>c.get(...a),run:async()=>({meta:c.run(...a)})}}}}};
 const owner='teacher@example.test',parent='guardian-a@example.test',other='guardian-b@example.test',site='https://wird.example.test';
 function req(path,em=null,method='GET',payload,origin=site){return worker.fetch(new Request(site+path,{method,headers:{...(em?{'oai-authenticated-user-id':'test:'+em,'oai-authenticated-user-email':em}:{}),...(payload?{'content-type':'application/json',origin}:{})},body:payload?JSON.stringify(payload):undefined}),{DB,WIRD_OWNER_EMAIL:owner,WIRD_SITE_ORIGIN:site});}
 const update=(em,id,email,name,revision=0,origin=site)=>req('/api/shares/'+id,em,'PUT',{email,revision,sheet:{name,teacherName:'معلم تجريبي',internal:'must-not-leak',plans:[],log:[{d:'2026-12-19',attendance:'حاضر',note:'مراجعة تجريبية'}]}},origin);
@@ -21,6 +21,16 @@ assert.deepEqual((await payload(other)).sheets.map(s=>s.name),['طالب ٢']);
 assert.equal((await payload(parent.toUpperCase())).sheets[0].internal,undefined);
 assert.equal((await payload(parent)).sheets[0].teacherName,'معلم تجريبي');
 assert.equal((await payload('stranger@example.test')).sheets.length,0);
+assert.equal((await req('/api/read/t1')).status,401);
+assert.equal((await req('/api/read/t1',other)).status,404);
+assert.equal((await req('/api/read/t1',owner)).status,404);
+assert.equal((await req('/api/read/t1',parent,'POST',{note:'ignored'})).status,405);
+const one=await req('/api/read/t1',parent);
+assert.match(one.headers.get('cache-control'),/no-store/);
+const single=(await one.json()).sheet;
+assert.equal(single.name,'طالب ١');assert.equal(single.revision,1);
+assert.equal((await req('/read/t1',parent)).status,200);
+
 assert.equal((await update(owner,'t1',parent,'قديم',0)).status,409);
 assert.equal((await update(owner,'t1',parent,'تحديث',1)).status,200);
 assert.equal((await payload(parent)).sheets[0].name,'تحديث');
@@ -38,6 +48,7 @@ assert.equal((await req('/api/feedback/t1/h1448-07',other).then(r=>r.json())).re
 assert.equal((await req('/api/shares/t1',parent,'DELETE',{revision:2})).status,403);
 assert.equal((await req('/api/shares/t1',owner,'DELETE',{revision:2})).status,200);
 assert.equal((await payload(parent)).sheets.length,0);
+assert.equal((await req('/api/read/t1',parent)).status,404);
 assert.equal((await payload(other)).sheets.length,1);
 assert.match((await req('/guardian')).headers.get('cache-control'),/no-store/);
 assert.equal((await req('/api/feedback/t1/h1448-07',parent).then(r=>r.json())).responses.length,0);
